@@ -1051,7 +1051,7 @@ export default function SettingsDialog({
       case "checking":
         return "正在向更新服务器查询…";
       case "latest":
-        return `已是最新版本（${updVersion ?? "4.9.0"}）`;
+        return `已是最新版本（${updVersion ?? "4.9.4"}）`;
       case "available":
         return `发现新版本 ${updManifest?.version ?? ""}${
           updManifest?.releasedAt ? `（${updManifest.releasedAt}）` : ""
@@ -1069,14 +1069,14 @@ export default function SettingsDialog({
       case "error":
         return `失败：${updError}`;
       default:
-        return `当前版本 ${updVersion ?? "4.9.0"} · 更新源：${UPDATE_BASE}`;
+        return `当前版本 ${updVersion ?? "4.9.4"} · 更新源：${UPDATE_BASE}`;
     }
   })();
 
   const viewAbout = (
     <>
       <Card title="版本" icon={ICONS.about}>
-        <Row label="轻提词 测试 4.9.0" desc="本地桌面速记 · AI 额度与会员制">
+        <Row label="轻提词 测试 4.9.4" desc="本地桌面速记 · AI 额度与会员制">
           <span className="acc-chip" style={{ marginRight: 0 }}>
             正式版
           </span>
