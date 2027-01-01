@@ -1,5 +1,18 @@
 import React from "react";
-import { useStore, THEMES } from "../store";
+import {
+  useStore,
+  THEMES,
+  EDITOR_ZOOM_DEFAULT,
+} from "../store";
+import {
+  EDITOR_FONTS,
+  LETTER_SPACING_MAX,
+  LETTER_SPACING_MIN,
+  LETTER_SPACING_STEP,
+  LINE_HEIGHT_MAX,
+  LINE_HEIGHT_MIN,
+  LINE_HEIGHT_STEP,
+} from "../utils/editorTypography";
 import { uploadAvatar, updateProfile } from "../services/auth";
 import { formatMemberUntil, memberDaysLeft, AI_PLANS, FREE_DAILY_QUOTA } from "../services/ai";
 import { useUpdateStore, formatBytes, UPDATE_BASE } from "../services/updater";
@@ -8,15 +21,21 @@ import defaultAvatar from "../assets/icons/default-avatar.svg";
 import ChangePasswordDialog from "./ChangePasswordDialog";
 import StorageControls from "./StoragePanel";
 
-const UI_MARKS = ["小", "中", "大"];
-/** 单个面板设计宽度（缩放基准） */
-const PANEL_W = 320;
+/** 设置面板的设计尺寸（缩放基准）：版式与「轻记事 MicroMemo」的设置页一致 */
+const PANEL_W = 760;
+const PANEL_H = 600;
+/** 仅账号模式（点左上角头像进来）的窄面板宽度 */
+const PANEL_W_NARROW = 430;
 /** 客服反馈邮箱 */
 const SUPPORT_EMAIL = "Songyizhen5565@outlook.com";
-/** 头像大小上限（MB）：只做界面文案用，数值来源同 utils.MAX_AVATAR_BYTES，避免两处写死不一致 */
+/** 头像大小上限（MB）：只做界面文案用，数值来源同 utils.MAX_AVATAR_BYTES */
 const AVATAR_MAX_MB = Math.round(MAX_AVATAR_BYTES / (1024 * 1024));
 
-/** 说明提示：文字右侧的小感叹号，鼠标悬停 1 秒后显示作用说明 */
+/* ============================================================
+ * 基础控件（4.9.1：全部换成 .sv2- 前缀，样式见 styles/settings-v2.css）
+ * ============================================================ */
+
+/** 说明提示：文字右侧的小感叹号，鼠标悬停后显示作用说明 */
 function InfoTip({ text }: { text: string }) {
   return (
     <span className="info-tip" data-tip={text}>
@@ -37,7 +56,127 @@ function InfoTip({ text }: { text: string }) {
   );
 }
 
-/** 迷你 UI 预览窗口：随开关 / 主题实时变化 */
+/** 开关：与轻记事同款（38×22，滑块带回弹） */
+function Switch({ on, onClick }: { on: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      className={"sv2-switch" + (on ? " is-on" : "")}
+      role="switch"
+      aria-checked={on}
+      onClick={onClick}
+    >
+      <span />
+    </button>
+  );
+}
+
+/** 分段控件：小 / 中 / 大、8 / 10 / 12 pt 这类三选一 */
+function Seg<T extends string | number>({
+  items,
+  value,
+  onChange,
+}: {
+  items: { value: T; label: React.ReactNode }[];
+  value: T;
+  onChange: (v: T) => void;
+}) {
+  return (
+    <div className="sv2-seg">
+      {items.map((it) => (
+        <button
+          key={String(it.value)}
+          type="button"
+          className={value === it.value ? "is-on" : ""}
+          onClick={() => onChange(it.value)}
+        >
+          {it.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** 分组卡片：标题栏（图标 + 标题 + 右侧补充说明）+ 内容 */
+function Card({
+  icon,
+  title,
+  extra,
+  children,
+}: {
+  icon?: React.ReactNode;
+  title: string;
+  extra?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="sv2-card">
+      <div className="sv2-card-head">
+        {icon && <span className="sv2-card-ico">{icon}</span>}
+        <span className="sv2-card-title">{title}</span>
+        {extra && <span className="sv2-card-extra">{extra}</span>}
+      </div>
+      <div className="sv2-card-body">{children}</div>
+    </section>
+  );
+}
+
+/** 一行设置：左标题 + 说明，右控件 */
+function Row({
+  label,
+  desc,
+  children,
+  stack = false,
+}: {
+  label: React.ReactNode;
+  desc?: React.ReactNode;
+  children?: React.ReactNode;
+  /** 控件换行放到说明下面（头像、预览这类宽控件用） */
+  stack?: boolean;
+}) {
+  return (
+    <div className={"sv2-row" + (stack ? " sv2-row-col" : "")}>
+      <div className="sv2-row-main">
+        <div className="sv2-label">{label}</div>
+        {desc && <div className="sv2-desc">{desc}</div>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * 带小窗预览的一行：标题 + 说明 + 右侧开关，下面挂一个迷你 UI 预览。
+ * 护眼模式 / 字数统计 / 笔记时间三行共用，省掉三份同样的结构。
+ */
+function PreviewRow({
+  label,
+  desc,
+  on,
+  onToggle,
+  preview,
+}: {
+  label: string;
+  desc: string;
+  on: boolean;
+  onToggle: () => void;
+  preview: React.ReactNode;
+}) {
+  return (
+    <div className="sv2-row sv2-row-col">
+      <div className="sv2-line">
+        <div className="sv2-row-main">
+          <div className="sv2-label">{label}</div>
+          <div className="sv2-desc">{desc}</div>
+        </div>
+        <Switch on={on} onClick={onToggle} />
+      </div>
+      <div className="sv2-preview">{preview}</div>
+    </div>
+  );
+}
+
+/** 迷你 UI 预览窗口：随开关 / 主题实时变化（沿用 4.1.8 的 mini-* 样式） */
 function MiniUI({
   kind,
   on = true,
@@ -48,7 +187,7 @@ function MiniUI({
   if (kind === "time") {
     return (
       <div className={"mini-bubble" + (on ? " on" : "")}>
-        <span className="mini-bubble-title">我的笔记</span>
+        <span className="mini-bubble-title">我的提示词</span>
         {on && <span className="mini-bubble-date">2026-09-29 12:00</span>}
       </div>
     );
@@ -81,95 +220,73 @@ function MiniUI({
   );
 }
 
-/** 分组卡片：小图标 + 标题 + 一组设置行（4.1.8 重设计，设置页统一用它分组） */
-function SetCard({
-  icon,
-  title,
-  extra,
-  children,
-}: {
-  icon?: React.ReactNode;
-  title: string;
-  extra?: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  return (
-    <section className="set-card">
-      <div className="set-card-head">
-        {icon && <span className="set-card-ico">{icon}</span>}
-        <span className="set-card-title">{title}</span>
-        {extra && <span className="set-card-extra">{extra}</span>}
-      </div>
-      <div className="set-card-body">{children}</div>
-    </section>
-  );
-}
+/* ============================================================
+ * 左侧分类（顺序与旧版一级菜单一致）
+ * ============================================================ */
 
-/** 一级分类菜单图标（线性风格，颜色随文字） */
-const ICONS: Record<string, React.ReactNode> = {
+type ViewKey = "user" | "display" | "ai" | "page" | "storage" | "about";
+
+const ICONS: Record<ViewKey, React.ReactNode> = {
   user: (
-    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
       <circle cx="12" cy="8" r="3.6" />
       <path d="M4.8 20a7.2 7.2 0 0 1 14.4 0" />
     </svg>
   ),
   display: (
-    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
       <path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z" />
       <circle cx="12" cy="12" r="2.6" />
     </svg>
   ),
   ai: (
-    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
       <path d="M12 3l1.9 5.4L19 10.5l-5.1 2.1L12 18l-1.9-5.4L5 10.5l5.1-2.1L12 3z" />
     </svg>
   ),
   page: (
-    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
       <rect x="3" y="3" width="18" height="18" rx="3" />
       <circle cx="8.6" cy="9" r="1.2" fill="currentColor" stroke="none" />
       <path d="M3 15l5-4 3.5 2.8L16 9.5l5 5" />
     </svg>
   ),
+  storage: (
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round">
+      <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4l2 2.2h7A1.5 1.5 0 0 1 19 9.7v7.8a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 3 17.5z" />
+    </svg>
+  ),
   about: (
-    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
       <circle cx="12" cy="12" r="9" />
       <line x1="12" y1="11" x2="12" y2="16" />
       <circle cx="12" cy="7.6" r="0.7" fill="currentColor" stroke="none" />
     </svg>
   ),
-  storage: (
-    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round">
-      <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4l2 2.2h7A1.5 1.5 0 0 1 19 9.7v7.8a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 3 17.5z" />
-    </svg>
-  ),
 };
 
-type ViewKey =
-  | "root"
-  | "user"
-  | "display"
-  | "ai"
-  | "page"
-  | "storage"
-  | "about";
-
-const MENU: { key: ViewKey; name: string; desc: string }[] = [
-  { key: "user", name: "用户", desc: "头像与用户名" },
-  { key: "display", name: "显示", desc: "护眼模式、字数统计、笔记时间" },
-  { key: "ai", name: "AI 助手", desc: "会员额度、自动润色、代码块识别" },
-  { key: "page", name: "页面设置", desc: "主题配色、页面大小" },
-  { key: "storage", name: "存储", desc: "笔记保存位置、备份与文件管理" },
-  { key: "about", name: "关于", desc: "版本与反馈信息" },
+const MENU: { key: ViewKey; name: string }[] = [
+  { key: "user", name: "用户" },
+  { key: "display", name: "显示" },
+  { key: "ai", name: "AI 助手" },
+  { key: "page", name: "页面设置" },
+  { key: "storage", name: "存储" },
+  { key: "about", name: "关于" },
 ];
 
-/**
- * 设置弹窗：
- *   - 普通模式：主卡片为一级分类菜单；点击某项 → 二级卡片从右侧滑出、
- *     主卡片向左让位。二级卡片与主卡片同尺寸。
- *   - 仅账号模式（accountOnly，点击主界面左上角头像）：只显示「用户」卡片
- *   - Esc 关闭（二级卡片时先收回）；点击卡片外区域关闭；随窗口同步缩放
- */
+/* ============================================================
+ * 设置弹窗
+ * ------------------------------------------------------------
+ * 4.9.1 重构：版式换成「左侧分类导航 + 右侧卡片内容」（参考轻记事），
+ * 设置项与旧版一一对应，一个不少：
+ *   用户：头像（含云端同步）/ 恢复默认 / 用户名 / 修改密码 / 退出登录 / 客服邮箱
+ *   显示：护眼模式 / 字数统计 / 笔记时间（各带小窗预览）
+ *   AI 助手：会员额度卡 / 自动润色 / 润色框字号 / 代码块自动识别
+ *   页面设置：7 色主题 / 页面大小 / 效果预览
+ *   存储：保存位置、搬移、打开文件夹、文件管理台入口
+ *   关于：版本、在线更新、反馈邮箱
+ * 另：点左上角头像进来时只显示「用户」（面板收窄，无左侧导航）。
+ * ============================================================ */
 export default function SettingsDialog({
   onClose,
   accountOnly = false,
@@ -187,6 +304,15 @@ export default function SettingsDialog({
   const setThemeColor = useStore((s) => s.setThemeColor);
   const showWordCount = useStore((s) => s.showWordCount);
   const setShowWordCount = useStore((s) => s.setShowWordCount);
+  // 编辑区字体 / 字间距 / 行间距 / 缩放（只作用于正文，不是软件 UI）
+  const editorFont = useStore((s) => s.editorFont);
+  const setEditorFont = useStore((s) => s.setEditorFont);
+  const editorLetterSpacing = useStore((s) => s.editorLetterSpacing);
+  const setEditorLetterSpacing = useStore((s) => s.setEditorLetterSpacing);
+  const editorLineHeight = useStore((s) => s.editorLineHeight);
+  const setEditorLineHeight = useStore((s) => s.setEditorLineHeight);
+  const editorZoom = useStore((s) => s.editorZoom);
+  const setEditorZoom = useStore((s) => s.setEditorZoom);
   const autoDetect = useStore((s) => s.autoDetectCodeBlock);
   const setAutoDetect = useStore((s) => s.setAutoDetectCodeBlock);
   const autoPolish = useStore((s) => s.autoPolish);
@@ -207,7 +333,7 @@ export default function SettingsDialog({
   const clearAuth = useStore((s) => s.clearAuth);
   const openNotesManager = useStore((s) => s.openNotesManager);
 
-  // 在线升级（4.7.0）：与右上角提示卡共用同一个 store
+  // 在线升级（4.7.0）：与右下角提示卡共用同一个 store
   const updPhase = useUpdateStore((s) => s.phase);
   const updManifest = useUpdateStore((s) => s.manifest);
   const updProgress = useUpdateStore((s) => s.progress);
@@ -225,12 +351,13 @@ export default function SettingsDialog({
 
   const username = authUser?.username ?? "用户";
 
-  const [view, setView] = React.useState<ViewKey>(accountOnly ? "user" : "root");
-  const [subView, setSubView] = React.useState<ViewKey>("user");
+  /** 当前分类；点头像进来时固定停在「用户」 */
+  const [view, setView] = React.useState<ViewKey>("user");
+  const [tabKey, setTabKey] = React.useState(0);
 
-  const openSub = React.useCallback((key: ViewKey) => {
-    setSubView(key);
+  const switchView = React.useCallback((key: ViewKey) => {
     setView(key);
+    setTabKey((n) => n + 1); // 换页时给内容区换 key，触发一次淡入
   }, []);
 
   // 关闭动画：先播放淡出，再真正卸载
@@ -240,46 +367,47 @@ export default function SettingsDialog({
     if (closingRef.current) return;
     closingRef.current = true;
     setClosing(true);
-    window.setTimeout(onClose, 300);
+    window.setTimeout(onClose, 240);
   }, [onClose]);
 
-  // 随软件窗口大小同步缩放
+  // 随软件窗口大小同步缩放（面板 760×560，窗口小时整体缩小，不裁切）
   const [panelZoom, setPanelZoom] = React.useState(1);
   React.useEffect(() => {
     const appZoom = [1, 1.15, 1.3][uiScale] ?? 1;
+    const baseW = accountOnly ? PANEL_W_NARROW : PANEL_W;
+    const baseH = accountOnly ? 520 : PANEL_H;
     const compute = () => {
       const w = window.innerWidth;
       const h = window.innerHeight;
       const s = Math.min(
-        (w - 48) / (PANEL_W * appZoom),
-        (h - 48) / (520 * appZoom),
+        (w - 48) / (baseW * appZoom),
+        (h - 48) / (baseH * appZoom),
       );
       setPanelZoom(Math.max(0.5, Math.min(1, s)));
     };
     compute();
     window.addEventListener("resize", compute);
     return () => window.removeEventListener("resize", compute);
-  }, [uiScale]);
+  }, [uiScale, accountOnly]);
 
   // 打开设置时刷新一次 AI 额度 / 会员状态
   React.useEffect(() => {
     void refreshAiQuota();
   }, [refreshAiQuota]);
 
-  /** 修改密码的二级界面开关（4.1.8）：Esc 处理要用到，所以声明在最前面 */
+  /** 修改密码的二级小窗开关（4.1.8） */
   const [pwdOpen, setPwdOpen] = React.useState(false);
 
-  // Esc：二级卡片先收回，主菜单再关闭；改密码小窗开着时交给它自己处理
+  // Esc：改密码小窗开着时交给它自己处理，其余情况关闭设置
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (pwdOpen) return; // 改密码小窗的 Esc 由它自己接管
-      if (!accountOnly && view !== "root") setView("root");
-      else requestClose();
+      if (pwdOpen) return;
+      requestClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [requestClose, view, accountOnly, pwdOpen]);
+  }, [requestClose, pwdOpen]);
 
   const handleLogout = () => {
     clearAuth();
@@ -302,11 +430,11 @@ export default function SettingsDialog({
   };
 
   // ---- 用户信息 ----
-  // 4.0.3 起只有云端 Casdoor 账号（本机离线账号与内置管理员已移除）
   const isCloud = !!authToken;
   const [accName, setAccName] = React.useState(username);
   const [accMsg, setAccMsg] = React.useState("");
   const [saving, setSaving] = React.useState(false);
+  const avatarInputRef = React.useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
     setAccName(username);
@@ -359,7 +487,6 @@ export default function SettingsDialog({
       setAccMsg("用户名不能为空");
       return;
     }
-    // 云端账号（Casdoor）：同步显示名
     setSaving(true);
     try {
       await updateProfile(token, { displayName: newName });
@@ -375,9 +502,7 @@ export default function SettingsDialog({
       }
       setAccMsg("已保存并同步到云端");
     } catch (err) {
-      setAccMsg(
-        "云端同步失败：" + (err instanceof Error ? err.message : ""),
-      );
+      setAccMsg("云端同步失败：" + (err instanceof Error ? err.message : ""));
     } finally {
       setSaving(false);
     }
@@ -392,8 +517,7 @@ export default function SettingsDialog({
     }
   };
 
-  // ---- AI 会员卡片：状态 / 今日剩余额度 / 文案（4.1.2 重设计）----
-  // 4.1.8：挪到「用户」页之前 —— 用户页的账号卡也要显示会员标签
+  // ---- AI 会员卡片：状态 / 今日剩余额度 / 文案（4.1.2 原样保留）----
   const aiUnlimited = Boolean(aiQuota?.free);
   const aiIsMember = Boolean(aiQuota?.member) && !aiUnlimited;
   const aiCapToday = aiIsMember
@@ -404,12 +528,10 @@ export default function SettingsDialog({
     : aiIsMember
       ? Math.max(0, aiCapToday - (aiQuota?.memberUsedToday ?? 0))
       : Math.max(0, aiQuota?.remainingToday ?? aiCapToday);
-  /** 今日剩余额度占每日上限的比例（0~100）：卡片上只画这条，不写数字 */
   const aiLeftPct =
     aiUnlimited || aiCapToday <= 0
       ? 100
       : Math.max(0, Math.min(100, Math.round((aiLeftToday / aiCapToday) * 100)));
-  /** 额度接口彻底不可用（服务端旧版 / 未登录 / 断网） */
   const aiCardBroken = Boolean(aiQuotaErrorCode && !aiQuota);
   const aiPlanName = aiUnlimited
     ? "免费不限量"
@@ -437,180 +559,166 @@ export default function SettingsDialog({
         ? `每天 ${aiCapToday} 次免费润色，开通后不限量`
         : "稍后会自动重试，也可点右上角刷新";
 
-  // 用户信息内容（账号卡片 / 「用户」设置页共用）
-  // 4.1.8 重设计：原来是一列平铺的「头像 → 用户名 → 修改密码（联系客服）→ 按钮」，
-  // 改成分组卡片：账号卡（我是谁）/ 用户名卡（显示名）/ 账号安全卡（改密码、退出登录）。
-  // 其中「修改密码」不再让用户去联系客服，而是进一层独立小窗自己改（ChangePasswordDialog）。
-  const accountFields = (
+  /* ---------------- 用户 ---------------- */
+  const viewUser = (
     <div className="set-stack">
-      {/* 账号卡：头像 + 当前身份 */}
-      <section className="set-card acc-card">
-        <div className="acc-hero">
-          <label className="acc-hero-avatar" title={`点击更换头像（正方形，≤${AVATAR_MAX_MB}MB）`}>
+      <Card
+        title="个人资料"
+        icon={ICONS.user}
+        extra={`≤${AVATAR_MAX_MB}MB · 正方形最好看`}
+      >
+        <div className="sv2-row">
+          <span className="sv2-avatar">
             <img src={avatar ?? defaultAvatar} alt="头像" />
-            <input type="file" accept="image/*" onChange={handleAvatarFile} />
-          </label>
-          <div className="acc-hero-info">
-            <div className="acc-hero-name" title={username}>
-              {username}
-            </div>
-            <div className="acc-hero-tags">
-              <span
-                className={
-                  "acc-chip" +
-                  (aiUnlimited ? " is-unlimited" : aiIsMember ? " is-member" : "")
-                }
+          </span>
+          <div className="sv2-row-main">
+            <div className="sv2-label">用户头像</div>
+            <div className="sv2-desc">显示在窗口左上角与设置页；点击右侧按钮更换</div>
+          </div>
+          <div className="sv2-actions">
+            <input
+              ref={avatarInputRef}
+              className="sv2-file"
+              type="file"
+              accept="image/*"
+              onChange={handleAvatarFile}
+            />
+            <button className="sv2-btn" onClick={() => avatarInputRef.current?.click()}>
+              更换头像
+            </button>
+            {avatar && (
+              <button
+                className="sv2-btn"
+                onClick={() => {
+                  setAvatar(null);
+                  setAccMsg("已恢复默认头像");
+                }}
               >
-                {aiPlanName}
-              </span>
-              <span className="acc-hero-tip">点头像可更换</span>
-            </div>
+                恢复默认
+              </button>
+            )}
           </div>
         </div>
-        {avatar && (
-          <button
-            className="btn acc-avatar-reset"
-            onClick={() => {
-              setAvatar(null);
-              setAccMsg("已恢复默认头像");
-            }}
-          >
-            恢复默认头像
-          </button>
-        )}
-      </section>
 
-      {/* 用户名卡：显示名（登录用户名不可改） */}
-      <SetCard
-        title="用户名"
-        icon={
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="12" cy="8" r="3.4" />
-            <path d="M5 20a7 7 0 0 1 14 0" />
-          </svg>
-        }
-        extra={<span className="set-card-note">软件内显示的名字</span>}
-      >
-        <input
-          className="dialog-input set-card-input"
-          value={accName}
-          placeholder="用户名"
-          onChange={(e) => setAccName(e.target.value)}
-        />
-        <div className="set-card-actions">
-          <button
-            className="btn btn-primary"
-            disabled={saving || !isCloud}
-            onClick={handleSaveAccount}
-          >
-            {saving ? "保存中…" : "保存用户名"}
-          </button>
-        </div>
-      </SetCard>
+        <Row
+          label="当前账号"
+          desc={`${aiPlanDesc}`}
+        >
+          <span className="acc-chip" style={{ marginRight: 0 }}>
+            {aiPlanName}
+          </span>
+        </Row>
+      </Card>
 
-      {/* 账号安全卡：改密码 / 退出登录 */}
-      <SetCard
+      <Card title="用户名" icon={ICONS.user} extra="软件内显示的名字">
+        <Row
+          stack
+          label="显示名"
+          desc="只改软件里显示的名字，登录账号不变"
+        >
+          <div className="sv2-line">
+            <input
+              className="sv2-input"
+              value={accName}
+              placeholder="用户名"
+              onChange={(e) => setAccName(e.target.value)}
+            />
+            <button
+              className="sv2-btn is-primary"
+              disabled={saving || !isCloud}
+              onClick={handleSaveAccount}
+            >
+              {saving ? "保存中…" : "保存"}
+            </button>
+          </div>
+        </Row>
+      </Card>
+
+      <Card
         title="账号安全"
         icon={
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
             <rect x="4" y="10.5" width="16" height="10" rx="3" />
             <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" />
           </svg>
         }
       >
-        <div className="set-row">
-          <span className="label-text">
-            修改密码
-            <InfoTip text="需要先输入原密码；改完其它设备上的登录会失效，本机继续保持登录" />
-          </span>
-          <button
-            className="btn btn-sm"
-            disabled={!isCloud}
-            onClick={() => setPwdOpen(true)}
-          >
-            修改
-          </button>
-        </div>
-        <div className="set-row">
-          <span className="label-text">
-            退出登录
-            <InfoTip text="只清除本机的登录状态，不影响会员与额度；重新登录即可继续用" />
-          </span>
-          <button className="btn btn-logout btn-sm" onClick={handleLogout}>
+        <Row
+          label={
+            <>
+              修改密码
+              <InfoTip text="需要先输入原密码；改完其它设备上的登录会失效，本机继续保持登录。忘了原密码就点右侧「复制邮箱」联系客服" />
+            </>
+          }
+          desc="忘了原密码？点右侧「复制邮箱」联系客服"
+        >
+          <div className="sv2-actions">
+            <button className="sv2-btn" onClick={copySupportEmail}>
+              复制邮箱
+            </button>
+            <button
+              className="sv2-btn"
+              disabled={!isCloud}
+              onClick={() => setPwdOpen(true)}
+            >
+              修改
+            </button>
+          </div>
+        </Row>
+        <Row
+          label={
+            <>
+              退出登录
+              <InfoTip text="只清除本机的登录状态，不影响会员与额度；重新登录即可继续用" />
+            </>
+          }
+        >
+          <button className="sv2-btn is-danger" onClick={handleLogout}>
             退出
           </button>
-        </div>
-        <div className="set-row set-row-quiet">
-          <span className="set-contact-text">改不了 / 忘了原密码？联系客服</span>
-          <button className="btn btn-sm" onClick={copySupportEmail}>
-            复制邮箱
-          </button>
-        </div>
-      </SetCard>
+        </Row>
+      </Card>
 
-      {accMsg && <div className="set-hint acc-msg">{accMsg}</div>}
+      {accMsg && <div className="sv2-hint">{accMsg}</div>}
     </div>
   );
 
-  // ---- 二级设置页内容 ----
+  /* ---------------- 显示 ---------------- */
   const viewDisplay = (
     <>
-      <div className="set-section">
-        <div className="set-row">
-          <span className="label-text">
-            护眼模式
-            <InfoTip text="关闭为纯白背景，打开为纸张黄护眼背景，整个软件统一生效" />
-          </span>
-          <label className="toggle">
-            <input
-              type="checkbox"
-              className="toggle-state"
-              checked={eyeCare}
-              onChange={(e) => setEyeCare(e.target.checked)}
-            />
-            <span className="indicator" />
-          </label>
-        </div>
-        <MiniUI kind="eyecare" on={eyeCare} />
-      </div>
+      <Card title="外观" icon={ICONS.display}>
+        <PreviewRow
+          label="护眼模式"
+          desc="关闭为纯白背景，打开为纸张黄 #FFF8E7，整个软件统一生效"
+          on={eyeCare}
+          onToggle={() => setEyeCare(!eyeCare)}
+          preview={<MiniUI kind="eyecare" on={eyeCare} />}
+        />
+      </Card>
 
-      <div className="set-section">
-        <div className="set-row">
-          <span className="label-text">显示字数统计</span>
-          <label className="toggle">
-            <input
-              type="checkbox"
-              className="toggle-state"
-              checked={showWordCount}
-              onChange={(e) => setShowWordCount(e.target.checked)}
-            />
-            <span className="indicator" />
-          </label>
-        </div>
-        <MiniUI kind="count" on={showWordCount} />
-      </div>
-
-      <div className="set-section">
-        <div className="set-row">
-          <span className="label-text">显示笔记时间</span>
-          <label className="toggle">
-            <input
-              type="checkbox"
-              className="toggle-state"
-              checked={showNoteTime}
-              onChange={(e) => setShowNoteTime(e.target.checked)}
-            />
-            <span className="indicator" />
-          </label>
-        </div>
-        <MiniUI kind="time" on={showNoteTime} />
-      </div>
+      <Card title="编辑区" icon={ICONS.page}>
+        <PreviewRow
+          label="显示字数统计"
+          desc="右下角显示当前笔记字数（不含空白字符）"
+          on={showWordCount}
+          onToggle={() => setShowWordCount(!showWordCount)}
+          preview={<MiniUI kind="count" on={showWordCount} />}
+        />
+        <PreviewRow
+          label="显示笔记时间"
+          desc="笔记列表里每张卡片显示修改时间"
+          on={showNoteTime}
+          onToggle={() => setShowNoteTime(!showNoteTime)}
+          preview={<MiniUI kind="time" on={showNoteTime} />}
+        />
+      </Card>
     </>
   );
 
+  /* ---------------- AI 助手 ---------------- */
   const viewAi = (
     <div className="set-stack">
-      {/* ===== AI 会员 / 额度（4.1.2 重设计，4.1.8 起并入分组卡片）===== */}
+      {/* AI 会员 / 额度（4.1.2 的卡片原样保留，只是换了外面的版式） */}
       <div
         className={
           "ai-plan-card" +
@@ -639,9 +747,7 @@ export default function SettingsDialog({
             <div className="ai-plan-title">
               <span className="ai-plan-name">{aiPlanName}</span>
               <span
-                className={
-                  "ai-plan-chip" + (aiUnlimited || aiIsMember ? " on" : "")
-                }
+                className={"ai-plan-chip" + (aiUnlimited || aiIsMember ? " on" : "")}
               >
                 {aiPlanChip}
               </span>
@@ -670,17 +776,12 @@ export default function SettingsDialog({
           </button>
         </div>
 
-        {/* 今日额度：会员 / 免费版 = 剩余比例条，不限量 = 一条循环流动的「无限」条
-            整条即 100%，一律不显示任何数字 */}
+        {/* 今日额度：整条即 100%，不显示数字 */}
         {aiQuota && (
           <div
             className={
               "ai-plan-meter" +
-              (aiUnlimited
-                ? " is-infinite"
-                : aiLeftToday <= 0
-                  ? " is-empty"
-                  : "")
+              (aiUnlimited ? " is-infinite" : aiLeftToday <= 0 ? " is-empty" : "")
             }
             role="progressbar"
             aria-label={aiUnlimited ? "AI 润色不限量" : "今日 AI 剩余额度"}
@@ -691,8 +792,7 @@ export default function SettingsDialog({
             <div className="ai-plan-meter-bar">
               <span
                 className={
-                  "ai-plan-meter-fill" +
-                  (!aiUnlimited && aiLeftPct <= 20 ? " low" : "")
+                  "ai-plan-meter-fill" + (!aiUnlimited && aiLeftPct <= 20 ? " low" : "")
                 }
                 style={aiUnlimited ? undefined : { width: aiLeftPct + "%" }}
               />
@@ -714,7 +814,6 @@ export default function SettingsDialog({
         )}
 
         <div className="ai-plan-actions">
-          {/* 登录失效 → 直接给一个重新登录入口；离线账号 / 服务端旧版 → 下单也没用，禁掉 */}
           {aiQuotaErrorCode === "auth" ? (
             <button className="btn btn-primary" onClick={handleRelogin}>
               重新登录
@@ -734,7 +833,6 @@ export default function SettingsDialog({
         {aiCardBroken && aiQuotaError && (
           <div className="ai-plan-note">{aiQuotaError}</div>
         )}
-        {/* 有缓存额度但这次没取到 → 明确告诉用户上面是旧数据，别当成实时额度 */}
         {aiQuota && aiQuotaError && (
           <div className="ai-plan-note">
             暂时连不上 AI 服务，上面显示的是上次获取到的额度
@@ -742,152 +840,208 @@ export default function SettingsDialog({
         )}
       </div>
 
-      <SetCard
-        title="AI 润色"
-        icon={
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M12 3l1.9 5.4L19 10.5l-5.1 2.1L12 18l-1.9-5.4L5 10.5l5.1-2.1L12 3z" />
-          </svg>
-        }
-      >
-        <div className="set-row">
-          <span className="label-text">
-            自动润色
-            <InfoTip text="开启后选中文本会出现「AI 润色」小按钮；无论开关如何，右键菜单中始终有「AI 润色」" />
-          </span>
-          <label className="toggle">
-            <input
-              type="checkbox"
-              className="toggle-state"
-              checked={autoPolish}
-              onChange={(e) => setAutoPolish(e.target.checked)}
-            />
-            <span className="indicator" />
-          </label>
-        </div>
-        <div className="set-row">
-          <span className="label-text">润色框文字大小</span>
-          <div
-            className="seg-toggle"
-            data-scale={aiFontSize === 8 ? 0 : aiFontSize === 10 ? 1 : 2}
-          >
-            <span className="seg-thumb" />
-            {[8, 10, 12].map((pt) => (
-              <button
-                key={pt}
-                className={"seg-item" + (aiFontSize === pt ? " on" : "")}
-                onClick={() => setAiFontSize(pt)}
-              >
-                {pt}
-              </button>
-            ))}
-          </div>
-        </div>
-      </SetCard>
+      <Card title="AI 润色" icon={ICONS.ai}>
+        <Row
+          label={
+            <>
+              自动润色
+              <InfoTip text="开启后选中文本会出现「AI 润色」小按钮；无论开关如何，右键菜单中始终有「AI 润色」" />
+            </>
+          }
+          desc="选中文字后浮出润色按钮"
+        >
+          <Switch on={autoPolish} onClick={() => setAutoPolish(!autoPolish)} />
+        </Row>
+        <Row label="润色框文字大小" desc="单位 pt，影响 AI 润色结果框的观感">
+          <Seg
+            items={[
+              { value: 8, label: "8" },
+              { value: 10, label: "10" },
+              { value: 12, label: "12" },
+            ]}
+            value={aiFontSize}
+            onChange={setAiFontSize}
+          />
+        </Row>
+      </Card>
 
-      <SetCard
+      <Card
         title="代码块"
         icon={
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
             <path d="M9 7l-5 5 5 5" />
             <path d="M15 7l5 5-5 5" />
           </svg>
         }
       >
-        <div className="set-row">
-          <span className="label-text">
-            代码块自动识别
-            <InfoTip text="打开后粘贴代码会询问是否添加为代码块；关闭后只能手动添加" />
-          </span>
-          <label className="toggle">
-            <input
-              type="checkbox"
-              className="toggle-state"
-              checked={autoDetect}
-              onChange={(e) => setAutoDetect(e.target.checked)}
-            />
-            <span className="indicator" />
-          </label>
-        </div>
-      </SetCard>
+        <Row
+          label={
+            <>
+              代码块自动识别
+              <InfoTip text="打开后粘贴代码会询问是否添加为代码块；关闭后只能手动添加" />
+            </>
+          }
+          desc="粘贴长代码时自动询问是否转成代码块"
+        >
+          <Switch on={autoDetect} onClick={() => setAutoDetect(!autoDetect)} />
+        </Row>
+      </Card>
     </div>
   );
 
+  /* ---------------- 页面设置 ---------------- */
   const viewPage = (
     <>
-      <div className="set-section">
-        <div className="set-label">主题色</div>
-        <div className="theme-row">
-          {THEMES.map((t) => (
-            <button
-              key={t.key}
-              className={"theme-dot" + (themeColor === t.key ? " on" : "")}
-              style={{ background: `rgb(${t.rgb})` }}
-              title={t.name}
-              onClick={() => setThemeColor(t.key)}
-            >
-              <svg viewBox="0 0 24 24" className="theme-check">
-                <path
-                  d="M5 13l4 4L19 7"
-                  fill="none"
-                  stroke="#fff"
-                  strokeWidth="3"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="set-section">
-        <div className="set-row">
-          <span className="label-text">页面大小</span>
-          <div className="seg-toggle" data-scale={uiScale}>
-            <span className="seg-thumb" />
-            {UI_MARKS.map((m, i) => (
+      <Card title="主题色" icon={ICONS.page} extra={THEMES.find((t) => t.key === themeColor)?.name}>
+        <Row stack label="软件主题色" desc="按钮、选中态、焦点环都跟着变；默认墨黑">
+          <div className="sv2-swatches">
+            {THEMES.map((t) => (
               <button
-                key={m}
-                className={"seg-item" + (uiScale === i ? " on" : "")}
-                onClick={() => setUiScale(i)}
+                key={t.key}
+                className={"sv2-swatch" + (themeColor === t.key ? " is-on" : "")}
+                style={{ background: `rgb(${t.rgb})` }}
+                title={t.name}
+                onClick={() => setThemeColor(t.key)}
               >
-                {m}
+                {themeColor === t.key && (
+                  <svg viewBox="0 0 24 24" width="14" height="14">
+                    <path
+                      d="M5 13l4 4L19 7"
+                      fill="none"
+                      stroke="#fff"
+                      strokeWidth="3"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                )}
               </button>
             ))}
           </div>
-        </div>
-      </div>
+        </Row>
+      </Card>
 
-      <div className="set-section">
-        <div className="set-label">效果预览</div>
-        <div className="page-preview">
-          <div
-            className="page-preview-inner"
-            style={
-              { "--pv-scale": [0.82, 1, 1.16][uiScale] } as React.CSSProperties
-            }
-          >
-            <div className="pv-topbar">
-              <span className="pv-dot" />
-              <span className="pv-name">页面预览</span>
-            </div>
-            <div className="pv-body">
-              <div className="pv-card">
-                <span className="pv-card-title">笔记标题</span>
-                <span className="pv-card-date">2026-09-30 12:00</span>
+      <Card title="页面大小" icon={ICONS.page}>
+        <Row label="界面缩放" desc="整窗等比缩放，不需要重启">
+          <Seg
+            items={[
+              { value: 0, label: "小" },
+              { value: 1, label: "中" },
+              { value: 2, label: "大" },
+            ]}
+            value={uiScale}
+            onChange={setUiScale}
+          />
+        </Row>
+        <Row
+          label="编辑区缩放"
+          desc="只缩放编辑区内容（10%–500%），字号与文字格式不变；电脑上按住 Ctrl 滚动鼠标滚轮也可调整"
+        >
+          <div className="sv2-zoom">
+            <span className="sv2-zoom-val">{editorZoom}%</span>
+            <button
+              className="sv2-btn"
+              disabled={editorZoom === EDITOR_ZOOM_DEFAULT}
+              onClick={() => setEditorZoom(EDITOR_ZOOM_DEFAULT)}
+            >
+              重置
+            </button>
+          </div>
+        </Row>
+        <Row stack label="效果预览" desc="当前主题色 + 页面大小下的观感">
+          <div className="sv2-preview">
+            <div className="mini-ui mini-editor mini-theme on">
+              <div className="mini-topbar">
+                <span className="mini-dot" />
+                <span className="mini-dot" />
+                <span className="mini-dot" />
               </div>
-              <div className="pv-line" style={{ width: "82%" }} />
-              <div className="pv-line" style={{ width: "62%" }} />
-            </div>
-            <div className="pv-toolbar">
-              <span className="pv-tool" />
-              <span className="pv-tool" />
-              <span className="pv-tool" />
+              <div className="mini-body">
+                <div className="mini-line" style={{ width: "70%" }} />
+                <div className="mini-line" style={{ width: "92%" }} />
+                <div className="mini-line" style={{ width: "60%" }} />
+              </div>
+              <div className="mini-actions">
+                <span className="mini-btn" />
+                <span className="mini-chip" />
+              </div>
             </div>
           </div>
-        </div>
-      </div>
+        </Row>
+      </Card>
+
+      <Card
+        title="编辑区字体"
+        extra="只作用于正文，不改软件界面"
+        icon={
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M3.5 18L8.5 6l5 12" />
+            <path d="M5.4 14h6.2" />
+            <path d="M15.5 18v-6.2a2.4 2.4 0 0 1 4.8 0V18" />
+            <path d="M15.5 15.2h4.8" />
+          </svg>
+        }
+      >
+        <Row
+          stack
+          label="全局字体"
+          desc="编辑区正文统一使用这套字体；顶栏、按钮、设置页等软件界面字体不受影响"
+        >
+          <div className="sv2-fonts" role="radiogroup" aria-label="编辑区全局字体">
+            {EDITOR_FONTS.map((f) => (
+              <button
+                key={f.key}
+                type="button"
+                role="radio"
+                aria-checked={editorFont === f.key}
+                data-editor-font={f.key}
+                className={"sv2-font" + (editorFont === f.key ? " is-on" : "")}
+                style={{ fontFamily: f.stack }}
+                onClick={() => setEditorFont(f.key)}
+              >
+                <span className="sv2-font-name">{f.name}</span>
+                <span className="sv2-font-sample">轻提词 Aa 123</span>
+              </button>
+            ))}
+          </div>
+        </Row>
+        <Row label="字间距" desc="正文两个字之间的距离，0 为标准">
+          <div className="sv2-range">
+            <input
+              className="sv2-range-input"
+              type="range"
+              min={LETTER_SPACING_MIN}
+              max={LETTER_SPACING_MAX}
+              step={LETTER_SPACING_STEP}
+              value={editorLetterSpacing}
+              data-set="editor-letter-spacing"
+              aria-label="编辑区字间距（像素）"
+              onChange={(e) => setEditorLetterSpacing(Number(e.target.value))}
+            />
+            <span className="sv2-range-val">
+              {editorLetterSpacing.toFixed(1)} px
+            </span>
+          </div>
+        </Row>
+        <Row label="行间距" desc="每一行文字占用的高度，1.6 倍为默认">
+          <div className="sv2-range">
+            <input
+              className="sv2-range-input"
+              type="range"
+              min={LINE_HEIGHT_MIN}
+              max={LINE_HEIGHT_MAX}
+              step={LINE_HEIGHT_STEP}
+              value={editorLineHeight}
+              data-set="editor-line-height"
+              aria-label="编辑区行间距（倍）"
+              onChange={(e) => setEditorLineHeight(Number(e.target.value))}
+            />
+            <span className="sv2-range-val">
+              {editorLineHeight.toFixed(1)} 倍
+            </span>
+          </div>
+        </Row>
+      </Card>
     </>
   );
 
@@ -897,7 +1051,7 @@ export default function SettingsDialog({
       case "checking":
         return "正在向更新服务器查询…";
       case "latest":
-        return `已是最新版本（${updVersion ?? "4.7.0"}）`;
+        return `已是最新版本（${updVersion ?? "4.9.0"}）`;
       case "available":
         return `发现新版本 ${updManifest?.version ?? ""}${
           updManifest?.releasedAt ? `（${updManifest.releasedAt}）` : ""
@@ -915,86 +1069,109 @@ export default function SettingsDialog({
       case "error":
         return `失败：${updError}`;
       default:
-        return `当前版本 ${updVersion ?? "4.7.0"} · 更新源：${UPDATE_BASE}`;
+        return `当前版本 ${updVersion ?? "4.9.0"} · 更新源：${UPDATE_BASE}`;
     }
   })();
 
   const viewAbout = (
-    <div className="set-section set-about">
-      <div className="set-hint">轻提词 测试 4.9.0 · 本地桌面速记 · AI 额度与会员制</div>
-      <div className="set-hint">
-        AI 免费版每天 {aiQuota?.freeQuota ?? 3} 次 · 日卡 ¥2（24 小时）/ 月卡 ¥8（30 天）
-      </div>
-
-      {/* 在线升级（4.7.0）：检查 → 下载 → 校验 → 重启安装 */}
-      <div className="upd-set">
-        <div className="upd-set-row">
-          <span className="upd-set-label">软件更新</span>
-          <button
-            className="btn upd-btn"
-            disabled={updPhase === "checking" || updPhase === "downloading" || updPhase === "applying"}
-            onClick={() => void updCheck()}
-          >
-            {updPhase === "checking" ? "检查中…" : "检查更新"}
+    <>
+      <Card title="版本" icon={ICONS.about}>
+        <Row label="轻提词 测试 4.9.0" desc="本地桌面速记 · AI 额度与会员制">
+          <span className="acc-chip" style={{ marginRight: 0 }}>
+            正式版
+          </span>
+        </Row>
+        <Row
+          label="AI 免费额度"
+          desc={`免费版每天 ${aiQuota?.freeQuota ?? FREE_DAILY_QUOTA} 次润色 · 日卡 ¥2（24 小时）/ 月卡 ¥8（30 天）`}
+        />
+        <Row label="反馈邮箱" desc={SUPPORT_EMAIL}>
+          <button className="sv2-btn" onClick={copySupportEmail}>
+            复制
           </button>
-        </div>
-        <div className="upd-set-status">{updateStatusText}</div>
-        {(updPhase === "downloading" || updPhase === "ready") && (
-          <div className="upd-bar upd-bar-set">
-            <div
-              className={"upd-bar-fill" + (updProgress.total ? "" : " indet")}
-              style={
-                updProgress.total
-                  ? { width: Math.min(100, Math.round((updProgress.got / updProgress.total) * 100)) + "%" }
-                  : undefined
-              }
-            />
-          </div>
-        )}
-        {/* 更新说明：右下角小按钮只放一个字都不多的短词，详细内容都在这里 */}
-        {updManifest?.notes &&
-          (updPhase === "available" ||
-            updPhase === "downloading" ||
-            updPhase === "ready" ||
-            updPhase === "error") && (
-            <div className="upd-set-notes">{updManifest.notes}</div>
-          )}
-        <div className="upd-set-actions">
-          {updPhase === "available" && (
-            <>
-              <button className="btn btn-primary upd-btn" onClick={() => void updDownload()}>
-                立即更新
-              </button>
-              <button className="upd-link" onClick={updSkip}>
-                忽略此版本
-              </button>
-            </>
-          )}
-          {updPhase === "ready" && (
-            <button className="btn btn-primary upd-btn" onClick={() => void updApply()}>
-              重启并安装
-            </button>
-          )}
-          {updPhase === "error" && (
-            <button className="btn upd-btn" onClick={() => void updDownload()}>
-              重试下载
-            </button>
-          )}
-        </div>
-        <label className="upd-set-auto">
-          <input type="checkbox" checked={updAuto} onChange={(e) => updSetAuto(e.target.checked)} />
-          启动时自动检查更新
-        </label>
-      </div>
+        </Row>
+      </Card>
 
-      <div className="set-hint">反馈邮箱：{SUPPORT_EMAIL}</div>
-    </div>
+      <Card title="软件更新" icon={ICONS.about} extra={updAuto ? "启动时自动检查" : undefined}>
+        <div className="upd-set">
+          <div className="upd-set-row">
+            <span className="upd-set-label">检查新版本</span>
+            <button
+              className="sv2-btn"
+              disabled={
+                updPhase === "checking" ||
+                updPhase === "downloading" ||
+                updPhase === "applying"
+              }
+              onClick={() => void updCheck()}
+            >
+              {updPhase === "checking" ? "检查中…" : "检查更新"}
+            </button>
+          </div>
+          <div className="upd-set-status">{updateStatusText}</div>
+          {(updPhase === "downloading" || updPhase === "ready") && (
+            <div className="upd-bar upd-bar-set">
+              <div
+                className={"upd-bar-fill" + (updProgress.total ? "" : " indet")}
+                style={
+                  updProgress.total
+                    ? {
+                        width:
+                          Math.min(
+                            100,
+                            Math.round((updProgress.got / updProgress.total) * 100),
+                          ) + "%",
+                      }
+                    : undefined
+                }
+              />
+            </div>
+          )}
+          {updManifest?.notes &&
+            (updPhase === "available" ||
+              updPhase === "downloading" ||
+              updPhase === "ready" ||
+              updPhase === "error") && (
+              <div className="upd-set-notes">{updManifest.notes}</div>
+            )}
+          <div className="upd-set-actions">
+            {updPhase === "available" && (
+              <>
+                <button
+                  className="sv2-btn is-primary"
+                  onClick={() => void updDownload()}
+                >
+                  立即更新
+                </button>
+                <button className="upd-link" onClick={updSkip}>
+                  忽略此版本
+                </button>
+              </>
+            )}
+            {updPhase === "ready" && (
+              <button className="sv2-btn is-primary" onClick={() => void updApply()}>
+                重启并安装
+              </button>
+            )}
+            {updPhase === "error" && (
+              <button className="sv2-btn" onClick={() => void updDownload()}>
+                重试下载
+              </button>
+            )}
+          </div>
+          <label className="upd-set-auto">
+            <input
+              type="checkbox"
+              checked={updAuto}
+              onChange={(e) => updSetAuto(e.target.checked)}
+            />
+            启动时自动检查更新
+          </label>
+        </div>
+      </Card>
+    </>
   );
 
-  /**
-   * 存储页（4.6.0）：笔记保存位置 + 文件管理台入口。
-   * 逻辑全部在 StorageControls 里（文件管理台底部复用同一份）。
-   */
   const viewStorage = (
     <StorageControls
       variant="card"
@@ -1005,8 +1182,8 @@ export default function SettingsDialog({
     />
   );
 
-  const SUB_CONTENT: Record<string, React.ReactNode> = {
-    user: accountFields,
+  const CONTENT: Record<ViewKey, React.ReactNode> = {
+    user: viewUser,
     display: viewDisplay,
     ai: viewAi,
     page: viewPage,
@@ -1014,132 +1191,91 @@ export default function SettingsDialog({
     about: viewAbout,
   };
 
-  const subTitle = MENU.find((m) => m.key === subView)?.name ?? "设置";
-
-  const accountPanel = (
-    <div className="dialog-panel account-panel">
-      <div className="dialog-title">用户</div>
-      {accountFields}
-    </div>
-  );
-
-  const subOpen = !accountOnly && view !== "root";
+  const tabs = accountOnly ? MENU.filter((m) => m.key === "user") : MENU;
 
   return (
     <div
-      className={
-        "dialog-overlay settings-overlay" + (closing ? " closing" : "")
-      }
+      className={"dialog-overlay sv2-overlay" + (closing ? " closing" : "")}
       onMouseDown={(e) => {
         e.stopPropagation();
         if (e.target === e.currentTarget) requestClose();
       }}
     >
-      {accountOnly ? (
-        <div
-          className="settings-stack account-only"
-          style={{ zoom: panelZoom }}
-        >
-          {accountPanel}
+      <div
+        className={"sv2-panel" + (accountOnly ? " is-narrow" : "")}
+        style={{ zoom: panelZoom }}
+        role="dialog"
+        aria-modal="true"
+        aria-label="设置"
+      >
+        <div className="sv2-head">
+          <span className="sv2-title">设置</span>
+          <span className="sv2-sub">即时生效，无需保存</span>
+          <button
+            className="sv2-x"
+            title="关闭（Esc）"
+            onClick={requestClose}
+            aria-label="关闭设置"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="14"
+              height="14"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+            >
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
         </div>
-      ) : (
-        <div
-          className={"settings-stack" + (subOpen ? " sub-open" : "")}
-          style={{ zoom: panelZoom }}
-        >
-          {/* 主卡片：一级分类菜单 */}
-          <div className="dialog-panel settings-panel">
-            <div className="settings-head">
-              <div className="dialog-title">设置</div>
-              <div className="head-user">
-                <span className="head-username" title={username}>
-                  {username}
-                </span>
-                <button
-                  className="head-avatar-btn"
-                  title="用户设置"
-                  onClick={() => openSub("user")}
-                >
-                  <img src={avatar ?? defaultAvatar} alt="头像" />
-                </button>
-              </div>
-            </div>
 
-            <div className="set-menu">
-              {MENU.map((item) => (
+        <div className="sv2-body">
+          {!accountOnly && (
+            <nav className="sv2-nav" aria-label="设置分类">
+              {tabs.map((item) => (
                 <button
                   key={item.key}
-                  className="set-menu-item"
-                  onClick={() => openSub(item.key)}
+                  type="button"
+                  className={"sv2-nav-item" + (view === item.key ? " is-on" : "")}
+                  aria-pressed={view === item.key}
+                  onClick={() => switchView(item.key)}
                 >
-                  <span className="set-menu-ico">{ICONS[item.key]}</span>
-                  <span className="set-menu-body">
-                    <span className="set-menu-name">
-                      {item.name}
-                      {item.key === "ai" && !aiQuota?.member && !aiQuota?.free && (
-                        <span
-                          className="set-menu-dot"
-                          role="img"
-                          aria-label="未开通 AI 会员"
-                          title="未开通 AI 会员"
-                        />
-                      )}
-                    </span>
-                    <span className="set-menu-desc">{item.desc}</span>
-                  </span>
-                  <svg
-                    className="set-menu-chev"
-                    viewBox="0 0 24 24"
-                    width="16"
-                    height="16"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <path d="M9 6l6 6-6 6" />
-                  </svg>
+                  <span className="sv2-nav-ico">{ICONS[item.key]}</span>
+                  <span className="sv2-nav-name">{item.name}</span>
+                  {item.key === "ai" && !aiQuota?.member && !aiQuota?.free && (
+                    <span
+                      className="sv2-nav-dot"
+                      role="img"
+                      aria-label="未开通 AI 会员"
+                      title="未开通 AI 会员"
+                    />
+                  )}
                 </button>
               ))}
-            </div>
-          </div>
 
-          {/* 二级卡片：从主卡片右侧滑出 */}
-          <div className="settings-sub-layer">
-            <div className="dialog-panel settings-panel sub-panel">
-              <div className="settings-head">
-                <div className="set-sub-head">
-                  <button
-                    className="set-back"
-                    title="返回"
-                    onClick={() => setView("root")}
-                  >
-                    <svg
-                      viewBox="0 0 24 24"
-                      width="16"
-                      height="16"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <path d="M15 6l-6 6 6 6" />
-                    </svg>
-                  </button>
-                  <div className="dialog-title">{subTitle}</div>
-                </div>
-              </div>
-              <div className="set-sub-body" key={subView}>
-                {SUB_CONTENT[subView]}
-              </div>
-            </div>
+              <button
+                type="button"
+                className="sv2-nav-user"
+                title={`当前账号：${username}（点击打开用户设置）`}
+                onClick={() => switchView("user")}
+              >
+                <span className="sv2-nav-avatar">
+                  <img src={avatar ?? defaultAvatar} alt="" />
+                </span>
+                <span className="sv2-nav-uname">{username}</span>
+              </button>
+            </nav>
+          )}
+
+          <div className="sv2-content" key={tabKey}>
+            <div className="sv2-content-enter">{CONTENT[view]}</div>
           </div>
         </div>
-      )}
+      </div>
 
-      {/* 修改密码：二级界面（4.1.8）。渲染在最外层，盖在设置卡片之上 */}
+      {/* 修改密码：二级小窗（4.1.8），盖在设置面板之上 */}
       {pwdOpen && authToken && (
         <ChangePasswordDialog
           token={authToken}

@@ -3,11 +3,15 @@ import Paragraph from "@tiptap/extension-paragraph";
 import { NodeViewWrapper, ReactNodeViewRenderer } from "@tiptap/react";
 import type { NodeViewProps } from "@tiptap/react";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { useStore } from "../store";
 import { analyzeCodeBlock } from "../utils/codeBlockAnalyzer";
 import { pinScroll } from "../utils/scrollPin";
 import { showToast } from "../utils/toast";
 import { loadImageDataUrl, peekImageDataUrl } from "../utils/noteImages";
+import { copyImageDataUrlToClipboard } from "../utils/clipboardImages";
+import { exportImage, getImageExportDir } from "../backend";
+import FolderPicker from "../components/FolderPicker";
 
 /* ============================================================
  * 段落扩展：在默认 paragraph 基础上支持首行缩进（text-indent）
@@ -476,6 +480,17 @@ export const AiBlockNode = Node.create({
         parseHTML: () => false,
         renderHTML: () => ({}),
       },
+      /**
+       * 4.9.2：本次润色任务的临时标记（只用于“切笔记时清掉未完成占位框”）。
+       * 会写进本次 save_data 的 HTML，但读回时丢弃（parseHTML 恒 null），
+       * 所以不会永久污染笔记；正常润色完成时也会在最后一帧清成 null。
+       */
+      jobId: {
+        default: null as string | null,
+        parseHTML: () => null,
+        renderHTML: (attrs: Record<string, unknown>) =>
+          attrs.jobId ? { "data-ai-job": String(attrs.jobId) } : {},
+      },
       collapsed: {
         default: false,
         parseHTML: (el: HTMLElement) =>
@@ -766,6 +781,79 @@ function MpImageView({ node, editor, getPos, selected }: NodeViewProps) {
     [editor, getPos, node.nodeSize],
   );
 
+  /* 4.9.4：复制 / 导出图片 —— 插入后的图片可以重新拿出来用 */
+  const [copying, setCopying] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportStart, setExportStart] = useState<string | undefined>(undefined);
+
+  const copyImage = useCallback(
+    async (e: React.MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!imageId || copying) return;
+      setCopying(true);
+      try {
+        const dataUrl = url ?? (await loadImageDataUrl(imageId));
+        await copyImageDataUrlToClipboard(dataUrl);
+        showToast({
+          text: "图片已复制，可直接粘贴到其它软件",
+          tone: "success",
+          key: "mp-image-copy",
+        });
+      } catch (err) {
+        showToast({
+          text:
+            "复制图片失败：" +
+            (err instanceof Error ? err.message : String(err)),
+          tone: "error",
+          key: "mp-image-copy",
+        });
+      } finally {
+        setCopying(false);
+      }
+    },
+    [imageId, url, copying],
+  );
+
+  const openExport = useCallback(
+    async (e: React.MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!imageId) return;
+      try {
+        setExportStart(await getImageExportDir());
+      } catch {
+        setExportStart(undefined);
+      }
+      setExportOpen(true);
+    },
+    [imageId],
+  );
+
+  const exportTo = useCallback(
+    async (dir: string) => {
+      setExportOpen(false);
+      if (!imageId) return;
+      try {
+        const saved = await exportImage(imageId, dir);
+        showToast({
+          text: `图片已导出：${saved}`,
+          tone: "success",
+          key: "mp-image-export",
+        });
+      } catch (err) {
+        showToast({
+          text:
+            "导出图片失败：" +
+            (err instanceof Error ? err.message : String(err)),
+          tone: "error",
+          key: "mp-image-export",
+        });
+      }
+    },
+    [imageId],
+  );
+
   // 图片区域内的 mousedown 不能把光标带走（点击按钮/预览条时不移动光标）
   const stopMouse = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -806,6 +894,51 @@ function MpImageView({ node, editor, getPos, selected }: NodeViewProps) {
           <button
             className="mp-image-chip-btn"
             type="button"
+            title="复制图片（可粘贴到其它软件）"
+            aria-label="复制图片"
+            onMouseDown={stopMouse}
+            onClick={copyImage}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="13"
+              height="13"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <rect x="9" y="9" width="11" height="11" rx="2" />
+              <path d="M5 15V5a2 2 0 0 1 2-2h10" />
+            </svg>
+          </button>
+          <button
+            className="mp-image-chip-btn"
+            type="button"
+            title="导出图片（保存原图到文件夹）"
+            aria-label="导出图片"
+            onMouseDown={stopMouse}
+            onClick={openExport}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="13"
+              height="13"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M12 4v11" />
+              <path d="M8 11l4 4 4-4" />
+              <path d="M5 20h14" />
+            </svg>
+          </button>
+          <button
+            className="mp-image-chip-btn"
+            type="button"
             title="展开图片"
             aria-label="展开图片"
             onMouseDown={stopMouse}
@@ -837,6 +970,51 @@ function MpImageView({ node, editor, getPos, selected }: NodeViewProps) {
             )}
           </div>
           <div className="mp-image-tools">
+            <button
+              className="mp-image-btn"
+              type="button"
+              title="复制图片（可粘贴到微信 / Word 等其它软件）"
+              aria-label="复制图片"
+              onMouseDown={stopMouse}
+              onClick={copyImage}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                width="14"
+                height="14"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <rect x="9" y="9" width="11" height="11" rx="2" />
+                <path d="M5 15V5a2 2 0 0 1 2-2h10" />
+              </svg>
+            </button>
+            <button
+              className="mp-image-btn"
+              type="button"
+              title="导出图片（保存原图到文件夹）"
+              aria-label="导出图片"
+              onMouseDown={stopMouse}
+              onClick={openExport}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                width="14"
+                height="14"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M12 4v11" />
+                <path d="M8 11l4 4 4-4" />
+                <path d="M5 20h14" />
+              </svg>
+            </button>
             <button
               className="mp-image-btn"
               type="button"
@@ -882,6 +1060,18 @@ function MpImageView({ node, editor, getPos, selected }: NodeViewProps) {
           </div>
         </>
       )}
+      {exportOpen &&
+        createPortal(
+          <FolderPicker
+            title="导出图片"
+            startPath={exportStart}
+            confirmText="导出到这里"
+            hint="将按原格式保存原图（不改画质），保存后可用于其它软件或备份"
+            onConfirm={exportTo}
+            onCancel={() => setExportOpen(false)}
+          />,
+          document.body,
+        )}
     </NodeViewWrapper>
   );
 }

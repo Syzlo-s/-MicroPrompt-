@@ -7,12 +7,7 @@ import React, {
 } from "react";
 import { useStore } from "../store";
 import type { Note } from "../types";
-import {
-  isoMs,
-  loadLastOpened,
-  markNoteOpened,
-  sortNotes,
-} from "../utils/noteOrder";
+import { isoMs, sortNotes } from "../utils/noteOrder";
 import { notePlainText } from "../utils/noteText";
 import { GRAY_CATEGORY, normalizeCategoryName } from "../utils/noteCategories";
 import { ConfirmDialog, InputDialog } from "./dialogs";
@@ -20,7 +15,6 @@ import { ContextMenu } from "./context-menu";
 import UpdateButton from "./UpdateButton";
 import {
   CollapseIco,
-  COLOR_DOTS,
   FolderIco,
   NoteCard,
   NoteIco,
@@ -37,8 +31,6 @@ import {
  * 「灰度提示词」里的笔记 —— 那些只在文件管理台里可见）：
  *
  *   ns-head          「笔记」标题 + 条数 + 搜索框
- *   ns-recent-slot   「最近打开」快捷卡片（固定在列表上方，滚列表也看得见；
- *                     只显示最近打开的 2 篇，点它打开，原卡片位置不动）
  *   ns-grid          笔记卡片墙（唯一的主滚动区，固定 2 列）
  *   ns-toolbar       底部悬浮工具栏（外观与编辑区工具栏完全一致）
  *
@@ -50,7 +42,7 @@ import {
  * 交互：单击打开 · 悬停「置顶 / 更多」 · 右键同一套菜单（含移动合集）
  *       搜索（标题 + 正文）· ↑↓←→ 走位 · 回车打开
  *       删除键删除 · Esc 收起 · Ctrl+Shift+B 开合 · / 聚焦搜索
- *       新建笔记 → 先弹「命名笔记」输入框，确认后才落库
+ *       点击侧栏以外 / 在编辑器里打字 → 自动收起（4.9.2）
  * ============================================================ */
 
 const NARROW_MQ = "(max-width: 860px)";
@@ -72,16 +64,6 @@ function useNarrow(): boolean {
     return () => mq.removeEventListener("change", onChange);
   }, []);
   return narrow;
-}
-
-/** 「最近打开」用的时钟图标 */
-function ClockIco({ size = 12 }: { size?: number }) {
-  return (
-    <Svg size={size} strokeWidth={1.8}>
-      <circle cx="12" cy="12" r="8.4" />
-      <path d="M12 7.4V12l3.2 1.9" />
-    </Svg>
-  );
 }
 
 /* ============================================================
@@ -113,7 +95,6 @@ export default function NotesSidebar({ open }: { open: boolean }) {
   const [query, setQuery] = useState("");
   const [applied, setApplied] = useState("");
   const [cursorId, setCursorId] = useState<string | null>(null);
-  const [openedAt, setOpenedAt] = useState<Record<string, number>>(loadLastOpened);
   /** 展开瞬间快照的 id 顺序：一次展开期间卡片绝不跳位 */
   const [orderIds, setOrderIds] = useState<string[]>(() =>
     sortNotes(useStore.getState().notes).map((n) => n.id),
@@ -142,21 +123,56 @@ export default function NotesSidebar({ open }: { open: boolean }) {
     }
     setEntering(true);
     const id = window.setTimeout(() => setEntering(false), 620);
-    // 每次展开重新快照一次顺序 + 刷新打开记录（关着的时候可能刚打开过别的笔记）
+    // 每次展开重新快照一次顺序（关着的时候可能刚打开过别的笔记）
     const st = useStore.getState();
     setOrderIds(sortNotes(st.notes).map((n) => n.id));
-    setOpenedAt(loadLastOpened());
     return () => window.clearTimeout(id);
   }, [open]);
 
-  /* 打开记录：store.select() 已经写了一条，这里补写「当前笔记」（点的是当前笔记时
-     select() 会提前返回），并让列表顶部那张「最近打开」快捷卡片立刻换成它。
-     注意必须「读-改-写」最新记录，不能用挂载时的旧快照覆盖。 */
+  /* 4.9.2：点击侧栏以外任何区域 / 在编辑器里开始打字 → 自动收起。
+     用 click（不用 mousedown）是为了让编辑器先完成落点、再收起侧栏，
+     避免宽屏下侧栏一收、编辑区变宽导致光标点到别处。 */
   useEffect(() => {
-    if (!currentId) return;
-    markNoteOpened(currentId);
-    setOpenedAt(loadLastOpened());
-  }, [currentId]);
+    if (!open) return;
+    const targetEl = (t: EventTarget | null): Element | null =>
+      t instanceof Element ? t : null;
+    const inSidebar = (t: EventTarget | null) =>
+      !!targetEl(t)?.closest(".notes-sidebar");
+    /** 从侧栏弹出的二级菜单 / 弹窗渲染在 body 上：点它们不能把侧栏连对话框一起收掉 */
+    const inOverlay = (t: EventTarget | null) =>
+      !!targetEl(t)?.closest(".ctx-menu, .dialog-overlay, .popover");
+
+    const onDocClick = (e: MouseEvent) => {
+      if (inSidebar(e.target) || inOverlay(e.target)) return;
+      closeSidebar();
+    };
+    // 打字（含中文输入法 / 粘贴 / 删除）即收起；侧栏内搜索框与弹窗输入框除外
+    const onDocInput = (e: Event) => {
+      if (inSidebar(e.target) || inOverlay(e.target)) return;
+      closeSidebar();
+    };
+    const onDocKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (inSidebar(e.target) || inOverlay(e.target)) return;
+      if (
+        e.key.length === 1 ||
+        e.key === "Enter" ||
+        e.key === "Backspace" ||
+        e.key === "Delete"
+      ) {
+        closeSidebar();
+      }
+    };
+
+    document.addEventListener("click", onDocClick, true);
+    document.addEventListener("beforeinput", onDocInput, true);
+    document.addEventListener("keydown", onDocKeyDown, true);
+    return () => {
+      document.removeEventListener("click", onDocClick, true);
+      document.removeEventListener("beforeinput", onDocInput, true);
+      document.removeEventListener("keydown", onDocKeyDown, true);
+    };
+  }, [open, closeSidebar]);
 
   /* store 的笔记是异步加载的：首次挂载时可能还是空数组，等数据到了再补一次快照 */
   useEffect(() => {
@@ -183,34 +199,11 @@ export default function NotesSidebar({ open }: { open: boolean }) {
     return map;
   }, [applied, notes, refblocks]);
 
-  /* ---------------- 「最近打开」 ---------------- */
-
-  /** 列表上方固定显示「最近打开」的最近 **2 篇**（按最后打开时间倒序）。
-   *  它不是分类 —— 点开过的笔记在下面原位不动，这里只是快捷入口。 */
-  const RECENT_SHORTCUT_COUNT = 2;
-  /** 最近打开：跳过「灰度提示词」里的笔记 —— 它们不在侧栏列表里，
-   *  这里若还能点开就成了侧栏的隐藏入口，与「灰度只在文件管理台可见」冲突。 */
-  const recentShortcuts = useMemo<Note[]>(() => {
-    const entries = Object.entries(openedAt).filter(([, t]) => t > 0);
-    if (entries.length === 0) return [];
-    entries.sort((a, b) => b[1] - a[1]);
-    const byId = new Map(notes.map((n) => [n.id, n]));
-    const out: Note[] = [];
-    for (const [id] of entries) {
-      const n = byId.get(id);
-      if (!n || out.some((x) => x.id === n.id)) continue;
-      if (normalizeCategoryName(n.category ?? "") === GRAY_CATEGORY) continue;
-      out.push(n);
-      if (out.length >= RECENT_SHORTCUT_COUNT) break;
-    }
-    return out;
-  }, [notes, openedAt]);
-
   /* ---------------- 顺序 ---------------- */
 
   /** 侧栏列表 = 全部笔记 **去掉「灰度提示词」**（4.8.7 按用户要求）：
    *  灰度笔记是系统自动归档的旧笔记，只在文件管理台里查看 / 管理，
-   *  不占用侧栏卡片墙，也不进「最近打开」和搜索。 */
+   *  不占用侧栏卡片墙，也不进搜索。 */
   const filteredNotes = useMemo(
     () =>
       notes.filter(
@@ -327,10 +320,6 @@ export default function NotesSidebar({ open }: { open: boolean }) {
       setLaunchingId(id);
       if (launchTimer.current !== null) window.clearTimeout(launchTimer.current);
       launchTimer.current = window.setTimeout(() => setLaunchingId(null), 260);
-      // 点击即记「最近打开」：列表顶部那张快捷卡片立刻换成它；
-      // 下面原卡片仍停原位置（顺序走展开快照，不重排）。
-      markNoteOpened(id);
-      setOpenedAt(loadLastOpened());
       void select(id);
       if (narrow) closeSidebar();
     },
@@ -585,48 +574,6 @@ export default function NotesSidebar({ open }: { open: boolean }) {
             )}
           </div>
         </div>
-
-        {/* 「最近打开」快捷入口：固定显示最近打开的 **2 篇**，在卡片墙上方、滚动区外，
-            滚列表也一直看得见。它不是分类 —— 点开过的笔记在下面原位不动；
-            搜索时隐藏，避免和搜索结果混在一起。 */}
-        {!applied && recentShortcuts.length > 0 && (
-          <div
-            className="ns-recent-list"
-            data-recent-count={recentShortcuts.length}
-            role="group"
-            aria-label="最近打开"
-          >
-            <div className="ns-recent-head">
-              <ClockIco size={11} />
-              <span>最近打开</span>
-            </div>
-            {recentShortcuts.map((n, i) => (
-              <button
-                key={n.id}
-                type="button"
-                className={
-                  "ns-recent-slot" +
-                  (n.id === currentId ? " is-current" : "") +
-                  (n.id === launchingId ? " is-launching" : "")
-                }
-                data-recent-note={n.id}
-                data-recent-index={i}
-                title={`最近打开（第 ${i + 1} 篇）：${n.title}（点它打开；下面原卡片仍在原位置）`}
-                onClick={() => openNote(n.id)}
-              >
-                <span
-                  className="ns-recent-slot-dot"
-                  style={{ background: COLOR_DOTS[n.color] ?? COLOR_DOTS[0] }}
-                  aria-hidden="true"
-                />
-                <span className="ns-recent-slot-title">{n.title}</span>
-                <span className="ns-recent-slot-index" aria-hidden="true">
-                  {i + 1}
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
 
         {/* ===== 卡片墙：一行 2 个，向下延伸 ===== */}
         <div

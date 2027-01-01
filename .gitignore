@@ -33,6 +33,9 @@ release/
 src-tauri/target/
 *.zip
 
+# 设置界面预览页的静态产物（vite.preview.config.ts 的输出，只在本机截图用）
+_preview-dist/
+
 # 服务端运行时数据（用户、会员、用量、订单、admin_key.txt、收款码）
 server_ai/data/
 

@@ -1,23 +1,14 @@
 /* ============================================================
-   轻提词 V4.8.6 · 笔记侧栏分类导航 + 最近打开（item 4 / item 5）
+   轻提词 V4.8.6 · 笔记侧栏（4.9.3 精简：无分类导航 / 无「最近打开」）
    ------------------------------------------------------------
-   结构（自上而下）：
+   当前实际结构（自上而下）：
      ns-head    标题 / 条数 / 搜索
-     ns-nav     分类列表：【全部笔记】全部 / 置顶 / 今天（同一行 3 个 chip）
-                  【按颜色】黑色 / 蓝色 / 红色（同一行 3 个 chip）
-                  【我的合集】未分类合集 / 各用户分类 / ＋新建分类合集（chip 换行）
-     ns-grid    当前分类的卡片墙（唯一滚动区）；最上面一行是「最近打开」
-                  快捷卡片（最后打开的那 1 篇，点开即打开；下面列表不重排）
-     ns-gray    灰度提示词（侧栏最下方，常驻，像回收站但不删文件）
+     ns-grid    笔记卡片墙（唯一滚动区，一行 2 张）
      ns-toolbar 底部悬浮工具栏（与编辑区工具栏同款）
    颜色走主题变量，护眼模式跟随；prefers-reduced-motion 下不动画。
 
-   布局关键：
-   1) 导航用紧凑 chip（26px）代替整行列表，默认窗口（696px 高）导航约
-      190px，不会出现滚动条；卡片墙因此拿到约 270px，能看到 2 行以上。
-   2) 「最近打开」占卡片墙内部一行（30px，随列表滚动），不额外吃布局高度。
-   3) 底栏那 67px 让出来给悬浮工具栏，灰度页脚贴在工具栏上沿。
-   4) 导航只在窗口过矮（<560px）或合集特别多时自己滚。
+   历史说明：本文件里仍保留一部分 4.8.6 分类导航 / 灰度页脚的旧规则，
+   侧栏已不渲染这些节点；新增样式请以 NotesSidebar.tsx 的实际 DOM 为准。
    ============================================================ */
 
 /* ---------------- 1. 布局：导航 / 卡片墙 / 灰度页脚 ---------------- */
@@ -39,140 +30,9 @@
   padding: 22px 16px 18px;
 }
 
-/* ---------------- 1b. 最近打开：卡片墙上沿的快捷入口（最近 2 篇） ---------------- */
-
-/* 它不是分类筛选，也不是把列表搬过来 —— 只固定显示「最近打开的 2 篇」，
-   点哪条就打开哪篇；下面列表里的原卡片位置不变（顺序走展开快照）。
-   放在滚动区外、卡片墙上方：列表怎么滚它都在，不会被滚走。 */
-.notes-sidebar .ns-recent-list {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  margin: 0 12px 3px;
-  padding: 6px 7px 7px;
-  border: 1px solid rgba(var(--brand-rgb), 0.14);
-  border-radius: 11px;
-  background: rgba(var(--brand-rgb), 0.045);
-}
-
-.notes-sidebar .ns-recent-head {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-  padding: 0 3px 1px;
-  color: var(--c-brand-strong);
-  font-size: 10px;
-  line-height: 1;
-  letter-spacing: 0.02em;
-}
-
-.notes-sidebar .ns-recent-head svg {
-  opacity: 0.85;
-}
-
-.notes-sidebar .ns-recent-slot {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  height: 28px;
-  margin: 0;
-  padding: 0 8px;
-  border: 1px dashed rgba(var(--brand-rgb), 0.38);
-  border-radius: 8px;
-  background:
-    linear-gradient(rgba(var(--brand-rgb), 0.03), rgba(var(--brand-rgb), 0.03)),
-    var(--c-panel);
-  color: var(--c-text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background 0.16s,
-    border-color 0.16s,
-    box-shadow 0.16s;
-}
-
-/* 最新那一条（列表第一行）：边框实一点，方便一眼分出主次 */
-.notes-sidebar .ns-recent-slot[data-recent-index="0"] {
-  border-style: solid;
-  border-color: rgba(var(--brand-rgb), 0.3);
-}
-
-.notes-sidebar .ns-recent-slot:hover {
-  background:
-    linear-gradient(rgba(var(--brand-rgb), 0.1), rgba(var(--brand-rgb), 0.1)),
-    var(--c-panel);
-  border-color: rgba(var(--brand-rgb), 0.55);
-}
-
-.notes-sidebar .ns-recent-slot:active {
-  transform: translateY(0.5px);
-}
-
-.notes-sidebar .ns-recent-slot:focus-visible {
-  outline: 2px solid rgba(var(--brand-rgb), 0.42);
-  outline-offset: 1px;
-}
-
-.notes-sidebar .ns-recent-slot.is-current {
-  border-style: solid;
-  border-color: rgba(var(--brand-rgb), 0.5);
-  background:
-    linear-gradient(rgba(var(--brand-rgb), 0.1), rgba(var(--brand-rgb), 0.1)),
-    var(--c-panel);
-}
-
-.notes-sidebar .ns-recent-slot.is-launching {
-  animation: ns-recent-pop 0.26s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@keyframes ns-recent-pop {
-  from {
-    transform: scale(0.985);
-  }
-  to {
-    transform: scale(1);
-  }
-}
-
-.notes-sidebar .ns-recent-slot-dot {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.14);
-}
-
-.notes-sidebar .ns-recent-slot-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-size: 11.5px;
-  line-height: 1;
-}
-
-.notes-sidebar .ns-recent-slot-index {
-  flex: none;
-  color: var(--c-text-3, rgba(15, 23, 42, 0.45));
-  font-size: 10px;
-  line-height: 1;
-}
-
-.ns-paper .ns-recent-list {
-  border-color: #e3d6bb;
-  background: rgba(180, 150, 90, 0.06);
-}
-
-.ns-paper .ns-recent-slot {
-  border-color: #e3d6bb;
-  background: linear-gradient(#fffdf6, #fff9ea);
-}
+/* ---------------- 1b. 最近打开（4.9.2 已取消） ----------------
+   侧栏不再显示「最近打开」快捷区，只保留下面的完整卡片墙；
+   相关 DOM / 样式一并删除，避免留下无效节点占位。 */
 
 /* ---------------- 2. 分类导航：紧凑 chip ---------------- */
 
@@ -648,10 +508,6 @@
     min-height: 108px;
   }
 
-  .notes-sidebar .ns-recent-slot {
-    height: 27px;
-  }
-
   .notes-sidebar .ns-empty {
     min-height: 118px;
     padding: 12px 14px;
@@ -661,7 +517,6 @@
 /* ---------------- 6. 减少动态效果 ---------------- */
 
 @media (prefers-reduced-motion: reduce) {
-  .ns-recent-slot,
   .ns-nav-recent,
   .ns-nav-item,
   .ns-nav-ico,
@@ -671,7 +526,6 @@
     transition: none !important;
   }
 
-  .ns-recent-slot.is-launching,
   .ns-nav-item.is-fresh {
     animation: none !important;
   }

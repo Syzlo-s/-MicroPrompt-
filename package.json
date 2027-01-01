@@ -9,6 +9,7 @@
     "build:checked": "node scripts/preflight.mjs && tsc && vite build",
     "preflight": "node scripts/preflight.mjs",
     "preview": "vite preview",
+    "preview:ui": "vite --config vite.preview.config.ts --port 8899",
     "tauri": "tauri"
   },
   "dependencies": {

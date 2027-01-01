@@ -1218,6 +1218,59 @@ fn read_image(id: String) -> Result<String, String> {
     Ok(format!("data:{mime};base64,{}", b64_encode(&data)))
 }
 
+/// 4.9.4：把编辑器里的一张图片导出到用户选择的文件夹。
+/// 直接拷贝 images/ 下的原始字节：不改格式、不重新编码、不损失画质；
+/// 文件名用「图片_<哈希前 8 位>.<ext>」，重名自动加序号。返回最终文件名。
+#[tauri::command]
+fn export_image(id: String, dir: String) -> Result<String, String> {
+    let id = id.trim();
+    if !valid_image_id(id) {
+        return Err("图片 id 不合法".into());
+    }
+    let src = images_dir().join(id);
+    if !src.is_file() {
+        return Err("图片不存在".into());
+    }
+    let dest = PathBuf::from(dir.trim());
+    if dest.as_os_str().is_empty() {
+        return Err("请选择导出文件夹".into());
+    }
+    fs::create_dir_all(&dest).map_err(|e| format!("无法创建导出文件夹：{e}"))?;
+
+    let (stem, ext) = match id.rsplit_once('.') {
+        Some((s, e)) => (s, e.to_ascii_lowercase()),
+        None => (id, "png".to_string()),
+    };
+    // valid_image_id 已保证 stem 为 ASCII 且非空；截短只为了让文件名好认
+    let short: String = stem.chars().take(8).collect();
+    let mut name = format!("图片_{short}.{ext}");
+    let mut i = 2;
+    while dest.join(&name).exists() {
+        name = format!("图片_{short}({i}).{ext}");
+        i += 1;
+    }
+    let data = fs::read(&src).map_err(|e| format!("读取图片失败：{e}"))?;
+    fs::write(dest.join(&name), &data).map_err(|e| format!("写入图片失败：{e}"))?;
+    Ok(name)
+}
+
+/// 「导出图片」文件夹选择器的默认起点：优先系统「图片」，其次桌面、文档。
+#[tauri::command]
+fn get_image_export_dir() -> String {
+    let home = std::env::var("USERPROFILE").unwrap_or_default();
+    if !home.is_empty() {
+        let h = PathBuf::from(&home);
+        for sub in ["Pictures", "Desktop", "Documents"] {
+            let p = h.join(sub);
+            if p.is_dir() {
+                return p.to_string_lossy().into_owned();
+            }
+        }
+        return home;
+    }
+    data_dir().to_string_lossy().into_owned()
+}
+
 /// 跳过 HTML 属性之间的空白（空格 / 制表符 / 换行）。
 /// 用 &mut 游标而不是返回值：调用方只关心“停在哪个非空白字节上”。
 fn skip_html_space(bytes: &[u8], j: &mut usize) {
@@ -1403,6 +1456,8 @@ pub fn run() {
             save_data,
             save_image,
             read_image,
+            export_image,
+            get_image_export_dir,
             minimize_window,
             toggle_maximize,
             close_window,

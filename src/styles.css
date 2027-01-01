@@ -555,6 +555,10 @@ input {
 
 .editor-scroll .ProseMirror {
   min-height: 100%;
+  /* 4.9.x：编辑区全局字体 / 字间距 / 行间距（设置 → 页面设置 → 编辑区字体）。
+     只作用于正文，软件 UI 字体仍走 body 的 --font-ui。 */
+  font-family: var(--editor-font-family, var(--font-ui));
+  letter-spacing: var(--editor-letter-spacing, 0px);
   font-size: var(--editor-font-size,13.33px);
   color: var(--c-text);
   -webkit-user-select: text;
@@ -562,7 +566,7 @@ input {
   caret-color: var(--c-text);
   outline: none;
   padding: 16px 20px 40px;
-  line-height: 1.6;
+  line-height: var(--editor-line-height, 1.6);
 }
 
 .editor-scroll .ProseMirror * {
@@ -1324,7 +1328,10 @@ body,
 }
 
 .editor-scroll .ProseMirror {
-  padding: 74px 28px 12px;
+  /* 顶部 74px 是留给透明标题栏与顶部淡出层的 UI 空间，不能跟着编辑区缩放：
+     10% 时正文会钻到标题栏下面，500% 时又会空出一大截。除以 --editor-zoom
+     后，缩放后的视觉高度恒为 74px；左右/底部内边距仍按比例缩放。 */
+  padding: calc(74px / var(--editor-zoom, 1)) 28px 12px;
 }
 
 .editor-boundary {
@@ -1806,6 +1813,69 @@ body,
   font-size: 11px;
   position: sticky;
   bottom: 0;
+}
+
+/* ===== 编辑区缩放提示（4.9.x） =====
+   Ctrl + 滚轮时在编辑区右上角短暂浮出百分比；点击恢复 100%。
+   它是软件 UI，不参与 .editor-content 的 CSS zoom，始终保持同样大小。 */
+.editor-zoom-hud {
+  z-index: 25;
+  cursor: pointer;
+  height: 30px;
+  max-width: calc(100% - 36px);
+  color: var(--c-text-sub);
+  -webkit-user-select: none;
+  user-select: none;
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity, transform;
+  transition: opacity .18s var(--ease-out-cubic), transform .18s var(--ease-out-cubic), box-shadow .18s var(--ease-out-cubic);
+  background: linear-gradient(#ffffffe6, #ffffff9e);
+  border: 1px solid #94a3b847;
+  border-radius: .75rem;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+  display: flex;
+  position: absolute;
+  /* 标题栏是 42px 透明浮层：提示条放到它下面，避免挡住右上角的最小化 / 关闭按钮 */
+  top: 48px;
+  right: 18px;
+  box-shadow: var(--soft-shadow);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  backdrop-filter: blur(14px) saturate(1.2);
+  transform: translateY(-4px) scale(.96);
+  transform-origin: top right;
+}
+
+.editor-zoom-hud.show {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+
+.editor-zoom-hud:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(var(--brand-rgb), .25), var(--soft-shadow);
+}
+
+.editor-zoom-num {
+  flex: none;
+  color: var(--c-brand);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.editor-zoom-tip {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--c-text-aux);
+  font-size: 10.5px;
+  line-height: 1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .settings-head {
@@ -3373,6 +3443,10 @@ button:focus-visible,
   font-size: 11px;
   font-weight: 500;
   display: inline-flex;
+  /* 贴近窗口右边框时不再被挤成竖排字：内容永远一行，位置由 JS 夹取 */
+  white-space: nowrap;
+  flex-wrap: nowrap;
+  max-width: calc(100vw - 16px);
   position: fixed;
   transform: translateY(6px);
   box-shadow: 0 2px 8px -4px #0f172a47;

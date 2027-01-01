@@ -128,3 +128,11 @@ export const saveImage = (base64: string): Promise<string> =>
 /** 按 image id 读回图片 data URL（可直接作为 <img src>） */
 export const readImage = (id: string): Promise<string> =>
   invoke<string>("read_image", { id });
+
+/** 4.9.4：把一张图片按原始字节导出到指定文件夹，返回最终文件名 */
+export const exportImage = (id: string, dir: string): Promise<string> =>
+  invoke<string>("export_image", { id, dir });
+
+/** 4.9.4：「导出图片」文件夹选择器的默认起点（系统「图片」目录） */
+export const getImageExportDir = (): Promise<string> =>
+  invoke<string>("get_image_export_dir");

@@ -5,8 +5,8 @@
  *   数据从 store（refblocks 映射）读取，不依赖 DOM 可见文本。
  * ============================================================ */
 import type { Editor } from "@tiptap/react";
-import { DOMSerializer } from "@tiptap/pm/model";
 import { analyzeCodeBlock } from "./codeBlockAnalyzer";
+import { imageClipboardSerializer, IMAGE_PLACEHOLDER } from "./clipboardImages";
 
 export interface RefblockResolver {
   /** 根据 refblock 占位 id 取完整原始代码 */
@@ -57,16 +57,25 @@ export function handleCodeRefblockCopy(
   const { from, to } = editor.state.selection;
   if (from === to) return false;
 
-  // text/plain：普通文字保留，代码块用 Markdown 围栏包裹
+  // text/plain：普通文字保留，代码块用 Markdown 围栏包裹；
+  // 块与块之间固定空一行，避免目标软件把段落挤在一起或按可视换行断开。
   let plain = "";
   try {
-    plain = editor.state.doc.textBetween(from, to, "\n", (node) => {
+    plain = editor.state.doc.textBetween(from, to, "\n\n", (node) => {
+      if (node.type.name === "hardBreak") return "\n";
+      if (node.type.name === "todoBox") {
+        return (node.attrs as { checked?: boolean }).checked ? "☑ " : "☐ ";
+      }
+      if (node.type.name === "aiBlock") {
+        return String((node.attrs as { text?: string }).text ?? "");
+      }
       if (node.type.name === "refblock") {
         const id = (node.attrs as { refId?: string }).refId ?? "";
         const code = resolve.getCode(id) ?? "";
         const meta = analyzeCodeBlock(code);
         return `\n${fence(code, meta.language)}\n`;
       }
+      if (node.type.name === "mpImage") return IMAGE_PLACEHOLDER;
       return "";
     });
   } catch {
@@ -76,7 +85,8 @@ export function handleCodeRefblockCopy(
   // text/html：代码块渲染为 <pre><code class="language-xxx">，其余保留段落结构
   let html = "";
   try {
-    const serializer = DOMSerializer.fromSchema(editor.state.schema);
+    // 图片节点在剪贴板 HTML 里带上真实 src，代码块 + 图片一起复制也不丢图
+    const serializer = imageClipboardSerializer(editor.state.schema);
     const fragment = serializer.serializeFragment(
       editor.state.doc.slice(from, to).content,
     );

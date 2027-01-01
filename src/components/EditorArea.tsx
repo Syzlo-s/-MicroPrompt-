@@ -1,4 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { useEditor, EditorContent } from "@tiptap/react";
 import type { Editor } from "@tiptap/react";
@@ -16,15 +22,25 @@ import {
   TodoBoxNode,
   MpImageNode,
 } from "../tiptap/extensions";
-import { useStore } from "../store";
+import { useStore, EDITOR_ZOOM_DEFAULT, normalizeEditorZoom } from "../store";
+import { editorFontStack } from "../utils/editorTypography";
 import { clamp, uid } from "../utils";
 import { analyzeCodeBlock } from "../utils/codeBlockAnalyzer";
 import { handleCodeRefblockCopy } from "../utils/clipboardCodeBlock";
+import {
+  copyImageDataUrlToClipboard,
+  IMAGE_PLACEHOLDER,
+  selectionHasImage,
+  selectionHtmlWithImages,
+  singleSelectedImage,
+} from "../utils/clipboardImages";
 import { pinScroll } from "../utils/scrollPin";
 import {
   imageFilesFromTransfer,
   isSupportedImageFile,
+  loadImageDataUrl,
   persistImageFile,
+  peekImageDataUrl,
 } from "../utils/noteImages";
 import { polishText, AiError, AI_MAX_CHARS } from "../services/ai";
 import { showToast } from "../utils/toast";
@@ -89,6 +105,31 @@ function sanitizePastedHtml(html: string): string {
       el.removeAttribute("align");
       el.removeAttribute("bgcolor");
     });
+    return doc.body.innerHTML;
+  } catch {
+    return html;
+  }
+}
+
+/**
+ * 去掉笔记 HTML 里「正在润色」的 AI 占位框。
+ * 占位框用 data-ai-job 标记（4.9.2），正常润色完成时会清掉该标记；
+ * 已经完成的方框没有标记，不会被误删。兼容旧版可能残留的 data-ai-generating。
+ */
+function stripPendingAiBlocks(html: string): string {
+  if (
+    !html.includes("data-ai-job") &&
+    !html.includes("data-ai-generating")
+  ) {
+    return html;
+  }
+  try {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    doc.body
+      .querySelectorAll<HTMLElement>(
+        '[data-ai-job], [data-ai-generating="1"]',
+      )
+      .forEach((el) => el.remove());
     return doc.body.innerHTML;
   } catch {
     return html;
@@ -269,6 +310,11 @@ export default function EditorArea() {
   const setRefblockTitle = useStore((s) => s.setRefblockTitle);
   const eyeCare = useStore((s) => s.eyeCareMode);
   const editorFontSize = useStore((s) => s.editorFontSize);
+  const editorFont = useStore((s) => s.editorFont);
+  const editorLetterSpacing = useStore((s) => s.editorLetterSpacing);
+  const editorLineHeight = useStore((s) => s.editorLineHeight);
+  const editorZoom = useStore((s) => s.editorZoom);
+  const setEditorZoom = useStore((s) => s.setEditorZoom);
   const showWordCount = useStore((s) => s.showWordCount);
   const aiFontSize = useStore((s) => s.aiFontSize);
   const aiQuota = useStore((s) => s.aiQuota);
@@ -286,8 +332,19 @@ export default function EditorArea() {
     : "AI 润色";
 
   const note = notes.find((n) => n.id === currentId);
-  const currentIdRef = useRef<string | null>(currentId);
-  currentIdRef.current = currentId;
+  /** 编辑器里**当前真正显示**的笔记 id：切换笔记有 180ms 淡出，淡出期间编辑器还停在旧笔记，
+   *  onUpdate 必须写到旧 id，不能写到刚点的新 id（否则旧内容会被存进新笔记）。 */
+  const displayedNoteIdRef = useRef<string | null>(currentId);
+  /** 正在切换笔记（淡出 → 换内容 → 淡入）：期间不接受编辑器回写 */
+  const switchingNoteRef = useRef(false);
+  /** 笔记切换前记下的 id，用于作废旧润色任务、清理旧笔记里的占位框 */
+  const previousNoteIdRef = useRef<string | null>(currentId);
+  /** AI 润色任务令牌：切笔记 / 新任务时 +1，旧任务回来发现令牌不同就不再动编辑器 */
+  const polishJobRef = useRef(0);
+  /** 当前润色任务的滚动钉住释放函数（切笔记时立即松开） */
+  const polishUnpinRef = useRef<(() => void) | null>(null);
+  /** AI 润色浮钮 DOM：靠近窗口右/下边缘时用它实测宽度再夹取位置 */
+  const aiFabRef = useRef<HTMLButtonElement>(null);
 
   const [fade, setFade] = useState<"idle" | "out" | "in">("idle");
   const firstRun = useRef(true);
@@ -310,6 +367,28 @@ export default function EditorArea() {
   const scrollEndTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** 当前笔记字数（不含空白字符） */
   const [wordCount, setWordCount] = useState(0);
+
+  /** 编辑区缩放提示：Ctrl + 滚轮时短暂浮出百分比，1.5s 后淡出 */
+  const [zoomHud, setZoomHud] = useState(false);
+  const zoomHudTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 滚轮累计量：普通滚轮一格 deltaY≈100，累计 20px 走一步，缩放更跟手 */
+  const zoomWheelAcc = useRef(0);
+
+  const flashZoomHud = useCallback(() => {
+    setZoomHud(true);
+    if (zoomHudTimer.current) clearTimeout(zoomHudTimer.current);
+    zoomHudTimer.current = setTimeout(() => {
+      zoomHudTimer.current = null;
+      setZoomHud(false);
+    }, 1500);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (zoomHudTimer.current) clearTimeout(zoomHudTimer.current);
+    },
+    [],
+  );
 
   /** 插入图片：隐藏文件选择器 + 进行中状态 */
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -386,9 +465,13 @@ export default function EditorArea() {
       },
     },
     onUpdate: ({ editor: ed }) => {
-      const id = currentIdRef.current;
-      if (id) updateContent(id, ed.getHTML());
-      setWordCount(computeWordCount(ed, useStore.getState().refblocks));
+      // 切笔记的淡出阶段：画面还是旧笔记，currentId 已经是新笔记。
+      // 此时绝不能把旧 DOM 回写到新笔记；等内容真正换好后再恢复保存。
+      if (!switchingNoteRef.current) {
+        const id = displayedNoteIdRef.current;
+        if (id) updateContent(id, ed.getHTML());
+        setWordCount(computeWordCount(ed, useStore.getState().refblocks));
+      }
       // 编辑打字：页面没有大幅移动时隐藏模糊效果
       hideBlur();
     },
@@ -521,10 +604,18 @@ export default function EditorArea() {
         // 贴在末行文字末尾，垂直中心与文字行中心精确对齐
         const lineH = cEnd.bottom - cEnd.top;
         const rightX = cEnd.right ?? cEnd.left;
-        const btnH = 21;
+        // 用按钮真实尺寸夹取到视口内：正文顶到窗口右边框时，
+        // 按钮不会被挤成竖排，也不会有一半跑出屏幕。
+        const fabW = aiFabRef.current?.offsetWidth || 82;
+        const fabH = aiFabRef.current?.offsetHeight || 21;
+        const maxX = Math.max(8, window.innerWidth - fabW - 8);
+        const maxY = Math.max(8, window.innerHeight - fabH - 8);
         setAiBtnPos({
-          x: Math.round(rightX + 5),
-          y: Math.round(cEnd.top + lineH / 2 - btnH / 2),
+          x: Math.min(Math.max(8, Math.round(rightX + 5)), maxX),
+          y: Math.min(
+            Math.max(8, Math.round(cEnd.top + lineH / 2 - fabH / 2)),
+            maxY,
+          ),
         });
       } catch {
         /* ignore */
@@ -532,6 +623,19 @@ export default function EditorArea() {
     },
     [editor],
   );
+
+  // 按钮宽度受字体 / 缩放影响时，渲染后再兜底夹一次，避免越界
+  useLayoutEffect(() => {
+    const el = aiFabRef.current;
+    if (!el) return;
+    setAiBtnPos((p) => {
+      const maxX = Math.max(8, window.innerWidth - el.offsetWidth - 8);
+      const maxY = Math.max(8, window.innerHeight - el.offsetHeight - 8);
+      const x = Math.min(Math.max(8, p.x), maxX);
+      const y = Math.min(Math.max(8, p.y), maxY);
+      return x === p.x && y === p.y ? p : { x, y };
+    });
+  }, [aiBtnPos.x, aiBtnPos.y, aiBtn]);
 
   // 取「最后一个分割点之后」的提示词范围：
   // 分割点包括可见分隔线（divider）与 AI 润色框（aiBlock），
@@ -616,6 +720,9 @@ export default function EditorArea() {
     async (from: number, to: number) => {
       const ed = editor;
       if (!ed) return;
+      // 记下开始润色时「编辑器里真正显示」的笔记；异步结果只允许写回这一篇
+      const noteId = displayedNoteIdRef.current;
+      if (!noteId) return;
       const text = ed.state.doc.textBetween(from, to, "\n").trim();
       if (!text) return;
       // 先做长度预检：自动润色按钮默认润色「整篇提示词」，长笔记很容易超过
@@ -634,10 +741,20 @@ export default function EditorArea() {
       setAiBtn(null);
       setAiBusy(true);
 
+      // 本次任务令牌：切笔记 / 新任务都会 +1，旧任务回来一律停手
+      const job = ++polishJobRef.current;
+      // 写进占位框的临时标记：切笔记时据此从旧笔记 HTML 里精确删除占位框
+      const jobId = `ai-${Date.now().toString(36)}-${Math.random()
+        .toString(36)
+        .slice(2, 8)}`;
+      const isCurrent = () =>
+        polishJobRef.current === job && displayedNoteIdRef.current === noteId;
+
       // 方框插入 + 逐段生成期间把编辑区滚动位置钉住：
       // 方框就在用户点「AI 润色」的位置就地展开，画面不自动滚。
       // （下面的 finally 里会 release(600) 再钉 600ms，吸收最后的光标重定位）
       const releaseScrollPin = pinScroll(scrollRef.current, 30000);
+      polishUnpinRef.current = releaseScrollPin;
 
       // 插入点：选区末尾所在段落之后（避免插入到文字中间导致错位）
       const $to = ed.state.doc.resolve(to);
@@ -652,11 +769,13 @@ export default function EditorArea() {
         .focus()
         .insertContentAt(endPos, {
           type: "aiBlock",
-          attrs: { text: "AI 正在润色…", generating: true },
+          attrs: { text: "AI 正在润色…", generating: true, jobId },
         })
         .run();
       const pos = endPos;
-      const setBox = (t: string, generating: boolean) => {
+      const setBox = (t: string, generating: boolean, clearJob = false) => {
+        // 已经切走笔记 / 被新任务顶掉：不要再按旧位置改任何节点
+        if (!isCurrent()) return;
         const cur = ed.state.doc.nodeAt(pos);
         // 方框可能已被用户删除（或位置被其它编辑改动）——此时不能再改属性，
         // 否则会把普通段落当成 AI 方框来写，造成内容错乱。
@@ -666,6 +785,7 @@ export default function EditorArea() {
             ...cur.attrs,
             text: t,
             generating,
+            ...(clearJob ? { jobId: null } : {}),
           }),
         );
       };
@@ -676,16 +796,21 @@ export default function EditorArea() {
         const store = useStore.getState();
         const { result, quota } = await polishText(text, store.authToken);
         store.setAiQuota(quota);
+        // 请求期间用户切走了笔记：结果是旧笔记的，丢弃，绝不能写进当前新笔记
+        if (!isCurrent()) return;
         const lines = result.split("\n");
         let acc = "";
         for (let i = 0; i < lines.length; i++) {
           await new Promise((r) => setTimeout(r, i === 0 ? 60 : 90));
+          if (!isCurrent()) return;
           acc = i === 0 ? lines[i] : acc + "\n" + lines[i];
           setBox(acc, true);
         }
         // 稍作停留，让最后一行也呈现模糊后再统一变清晰
         await new Promise((r) => setTimeout(r, 450));
-        setBox(result, false);
+        if (!isCurrent()) return;
+        // 最后一帧：清掉 jobId，之后这篇笔记再切换也不会被当成“未完成占位框”清掉
+        setBox(result, false, true);
         // 方框下方确保有一个空段落，供用户继续编辑
         const boxSize = ed.state.doc.nodeAt(pos)?.nodeSize ?? 0;
         const after = pos + boxSize;
@@ -701,6 +826,8 @@ export default function EditorArea() {
         pinScroll(scrollRef.current, 500);
         ed.commands.focus(after + 1);
       } catch (e) {
+        // 切笔记 / 任务被顶掉后回来的错误与当前笔记无关，不要弹提示、不要动新笔记
+        if (!isCurrent()) return;
         const code = e instanceof AiError ? e.code : "error";
         const msg = e instanceof Error ? e.message : "AI 润色失败";
         // 失败时把占位方框删掉：方框是"结果容器"，失败原因用顶部提示 + 开通弹窗表达。
@@ -725,7 +852,11 @@ export default function EditorArea() {
       } finally {
         // 再多钉 600ms：让「光标重定位」这类异步自动滚动也落空
         releaseScrollPin(600);
-        setAiBusy(false);
+        if (polishUnpinRef.current === releaseScrollPin) {
+          polishUnpinRef.current = null;
+        }
+        // 被切笔记作废的旧任务不要碰新一轮任务的忙碌状态
+        if (polishJobRef.current === job) setAiBusy(false);
       }
     },
     [editor],
@@ -895,18 +1026,90 @@ export default function EditorArea() {
     view.dispatch(tr);
   };
 
+  /**
+   * 打开 / 切换笔记后把光标和视口都放回文首。
+   * ProseMirror 整篇替换内容后会把选区留在文末，而「光标贴近底部工具栏自动上滚」
+   * 会因此把页面直接滚到底；编辑区放大（Ctrl + 滚轮）后尤其明显。
+   * 这里显式把选区放到第一个段落开头，再兜底把滚动条归零。
+   */
+  const resetEditorToTop = (ed: Editor | null = editor) => {
+    if (!ed) return;
+    try {
+      ed.commands.setTextSelection(1);
+    } catch {
+      // 极少数内容整篇都是原子节点（没有可落光标的文本块）时忽略，只把视口归零
+    }
+    const sc = scrollRef.current;
+    if (sc) sc.scrollTop = 0;
+  };
+
+  /**
+   * 作废当前 AI 润色任务。
+   * 生成是异步的：用户点完润色马上切笔记时，旧请求回来若还按位置改节点，
+   * 会把润色内容写进新笔记。这里作废令牌 + 清掉旧笔记里未完成的占位框。
+   */
+  const cancelActivePolish = useCallback((noteId: string | null) => {
+    polishJobRef.current += 1;
+    if (polishUnpinRef.current) {
+      polishUnpinRef.current();
+      polishUnpinRef.current = null;
+    }
+    setAiBusy(false);
+    setAiBtn(null);
+    if (aiHintTimer.current) {
+      clearTimeout(aiHintTimer.current);
+      aiHintTimer.current = null;
+    }
+    if (!noteId) return;
+    // 旧笔记里可能已经落盘了「AI 正在润色…」占位框；切走后它永远不会再被填充，必须清掉
+    const st = useStore.getState();
+    const old = st.notes.find((n) => n.id === noteId);
+    if (
+      !old ||
+      (!old.content.includes("data-ai-job") &&
+        !old.content.includes("data-ai-generating"))
+    ) {
+      return;
+    }
+    const cleaned = stripPendingAiBlocks(old.content);
+    if (cleaned !== old.content) st.updateContent(noteId, cleaned);
+  }, []);
+
+  // 切换笔记：立即标记过渡态 + 作废旧润色任务；过渡期间 onUpdate 不回写任何笔记
+  useEffect(() => {
+    const prev = previousNoteIdRef.current;
+    if (prev === currentId) return;
+    previousNoteIdRef.current = currentId;
+    switchingNoteRef.current = true;
+    if (prev) cancelActivePolish(prev);
+  }, [currentId, cancelActivePolish]);
+
+  useEffect(
+    () => () => {
+      polishJobRef.current += 1;
+      polishUnpinRef.current?.();
+    },
+    [],
+  );
+
   // 切换笔记：淡出 180ms OutCubic → 换内容 → 淡入 300ms OutCubic（首帧不播）
   useEffect(() => {
     if (!editor) return;
     if (!note) {
       editor.commands.setContent("", false);
+      displayedNoteIdRef.current = null;
+      switchingNoteRef.current = false;
       setWordCount(0);
+      resetEditorToTop(editor);
       return;
     }
     if (firstRun.current) {
       firstRun.current = false;
       editor.commands.setContent(note.content || "", false);
+      displayedNoteIdRef.current = note.id;
+      switchingNoteRef.current = false;
       setWordCount(computeWordCount(editor, useStore.getState().refblocks));
+      resetEditorToTop(editor);
       if (!note.content) editor.commands.focus();
       return;
     }
@@ -916,9 +1119,12 @@ export default function EditorArea() {
   const onFadeEnd = (e: React.AnimationEvent) => {
     if (e.animationName === "mp-fade-out") {
       editor?.commands.setContent(note?.content ?? "", false);
+      displayedNoteIdRef.current = note?.id ?? null;
+      switchingNoteRef.current = false;
       setWordCount(
         editor ? computeWordCount(editor, useStore.getState().refblocks) : 0,
       );
+      resetEditorToTop(editor);
       if (note && !note.content) editor?.commands.focus();
       setFade("in");
     } else if (e.animationName === "mp-fade-in") {
@@ -1033,6 +1239,39 @@ export default function EditorArea() {
     return () => dom.removeEventListener("keydown", onKey);
   }, [editor]);
 
+  // 编辑区缩放（4.9.x）：电脑上按住 Ctrl（macOS 为 Cmd）滚动鼠标滚轮，
+  // 等比放大 / 缩小编辑区里的全部内容（文字、图片、代码块），但**不改字号**：
+  // 用的是 CSS zoom，只是视觉缩放 + 重排，字体本身大小与格式都不变。
+  // 必须用原生 wheel 监听并 passive:false，才能拦住 WebView2 的整页缩放与滚动。
+  useEffect(() => {
+    const sc = scrollRef.current;
+    if (!sc) return;
+    const onZoomWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) {
+        zoomWheelAcc.current = 0;
+        return;
+      }
+      e.preventDefault();
+      const unit =
+        e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? sc.clientHeight : 1;
+      const dy = e.deltaY * unit;
+      if (!dy) return;
+      zoomWheelAcc.current -= dy; // 向上滚 = 正数 = 放大
+      const STEP = 20;
+      const steps = Math.trunc(zoomWheelAcc.current / STEP);
+      if (steps === 0) return;
+      zoomWheelAcc.current -= steps * STEP;
+      const current = useStore.getState().editorZoom;
+      let next = normalizeEditorZoom(current * Math.pow(1.02, steps));
+      // 10% 这类低档位四舍五入后可能原地不动，至少走 1%
+      if (next === current) next = normalizeEditorZoom(current + Math.sign(steps));
+      setEditorZoom(next);
+      flashZoomHud();
+    };
+    sc.addEventListener("wheel", onZoomWheel, { passive: false });
+    return () => sc.removeEventListener("wheel", onZoomWheel);
+  }, [setEditorZoom, flashZoomHud]);
+
   // 监听编辑区滚动：到底部切换按钮 / 偏离顶部顶部渐隐 / 滚动中导航栏缩成细线
   useEffect(() => {
     const sc = scrollRef.current;
@@ -1042,7 +1281,9 @@ export default function EditorArea() {
       setScrolled(sc.scrollTop > 2);
     };
     // 鼠标滚轮滚动文字：淡入显示上下模糊，停止后由 scrollend / 兜底定时器淡出
-    const onWheel = () => {
+    const onWheel = (e: WheelEvent) => {
+      // Ctrl + 滚轮是编辑区缩放，不触发上下渐隐
+      if (e.ctrlKey || e.metaKey) return;
       revealBlur();
       scheduleHideBlur(900);
     };
@@ -1106,16 +1347,88 @@ export default function EditorArea() {
     };
   }, [editor]);
 
-  // 复制包含代码引用块的选区时，剪贴板写入完整原始代码（而非折叠占位）
+  // 复制：代码引用块写入完整原文；普通文字显式写一份干净的 text/plain
   useEffect(() => {
     if (!editor) return;
     const dom = editor.view.dom;
     const onCopy = (e: ClipboardEvent) => {
       try {
         const state = useStore.getState();
-        handleCodeRefblockCopy(e, editor, {
+        const handled = handleCodeRefblockCopy(e, editor, {
           getCode: (id) => state.refblocks[id],
         });
+        if (handled) return;
+
+        // 4.9.2：部分目标软件（微信 / QQ / 某些输入框）读 text/plain 时会按
+        // WebView2 的“可视换行”处理，导致每段中间凭空多出换行。这里在
+        // ProseMirror 默认复制之后覆盖一份**按块分隔**的纯文本：
+        //   · 块与块之间固定 "\n\n"；
+        //   · 段内只有显式硬换行（Shift+Enter）才是 "\n"；
+        //   · 代码引用块、AI 方框、待办框按原文 / 符号转成文本。
+        // text/html 仍保留 ProseMirror 的富文本序列化，粘到 Word/浏览器
+        // 仍带加粗、颜色、字号。
+        const { from, to } = editor.state.selection;
+        if (from === to) return;
+        const refblocks = state.refblocks;
+        const plain = editor.state.doc.textBetween(
+          from,
+          to,
+          "\n\n",
+          (node) => {
+            if (node.type.name === "hardBreak") return "\n";
+            if (node.type.name === "aiBlock") {
+              return String((node.attrs as { text?: string }).text ?? "");
+            }
+            if (node.type.name === "todoBox") {
+              return (node.attrs as { checked?: boolean }).checked ? "☑ " : "☐ ";
+            }
+            if (node.type.name === "refblock") {
+              const id = (node.attrs as { refId?: string }).refId ?? "";
+              const code = refblocks[id] ?? "";
+              return code ? "\n" + code + "\n" : "";
+            }
+            // 4.9.4：图片在纯文本里不再被整张丢掉
+            if (node.type.name === "mpImage") return IMAGE_PLACEHOLDER;
+            return "";
+          },
+        );
+        // 4.9.4：选区含图片时，ProseMirror 默认序列化只有 data-mp-image 没有
+        // src，复制到外部软件会丢图。这里用带 data URL 的序列化器重写
+        // text/html（notes.json 仍然只存 image id，不会写入 base64）。
+        let html = "";
+        if (selectionHasImage(editor)) {
+          try {
+            html = selectionHtmlWithImages(editor, from, to);
+          } catch {
+            html = "";
+          }
+        }
+        if (html) e.clipboardData?.setData("text/html", html);
+        if (plain) e.clipboardData?.setData("text/plain", plain);
+        if (html || plain) e.preventDefault();
+
+        // 只选中一张图片：除 HTML 外再写入 image/png 位图，粘贴到
+        // 微信 / QQ / Word / 画图等只认图片格式的软件也能直接出图。
+        const single = singleSelectedImage(editor);
+        if (single) {
+          const imageId = String(
+            (single.attrs as { imageId?: string }).imageId ?? "",
+          );
+          if (imageId) {
+            void (async () => {
+              try {
+                const dataUrl =
+                  peekImageDataUrl(imageId) ?? (await loadImageDataUrl(imageId));
+                await copyImageDataUrlToClipboard(dataUrl, {
+                  html: html || undefined,
+                  plain: plain || IMAGE_PLACEHOLDER,
+                });
+              } catch {
+                /* 保持事件中已写入的 HTML / 纯文本兜底 */
+              }
+            })();
+          }
+        }
       } catch {
         /* 失败则走浏览器默认复制 */
       }
@@ -1247,9 +1560,36 @@ export default function EditorArea() {
           "--editor-bg": bg,
           "--editor-font-size": `${editorFontSize}px`,
           "--ai-font-size": `${aiFontSize}pt`,
+          // 编辑区全局字体：只作用于 .ProseMirror，软件 UI 字体不受影响
+          "--editor-font-family": editorFontStack(editorFont),
+          "--editor-letter-spacing": `${editorLetterSpacing}px`,
+          "--editor-line-height": String(editorLineHeight),
+          // 供 CSS 把顶部 74px（透明标题栏 / 淡出层）换算回「不随缩放变化」
+          "--editor-zoom": String(editorZoom / 100),
         } as React.CSSProperties
       }
     >
+      {/* 编辑区缩放提示：Ctrl + 滚轮时短暂浮出，点击可恢复 100% */}
+      <button
+        type="button"
+        className={"editor-zoom-hud" + (zoomHud ? " show" : "")}
+        data-editor-zoom={editorZoom}
+        tabIndex={zoomHud ? 0 : -1}
+        aria-hidden={!zoomHud}
+        title={`编辑区缩放 ${editorZoom}%（Ctrl + 滚轮调整，点击恢复 100%）`}
+        aria-label={`编辑区缩放 ${editorZoom}%，点击恢复 100%`}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => {
+          setEditorZoom(EDITOR_ZOOM_DEFAULT);
+          flashZoomHud();
+        }}
+      >
+        <span className="editor-zoom-num" aria-live="polite">
+          {editorZoom}%
+        </span>
+        <span className="editor-zoom-tip">Ctrl + 滚轮缩放</span>
+      </button>
+
       {/* ===== 编辑区 ===== */}
       <div
         ref={scrollRef}
@@ -1274,7 +1614,12 @@ export default function EditorArea() {
           }
         }}
       >
-        <EditorContent editor={editor} className="editor-content" />
+        <EditorContent
+          editor={editor}
+          className="editor-content"
+          data-editor-zoom={editorZoom}
+          style={{ zoom: editorZoom / 100 }}
+        />
         <div className="editor-boundary" aria-hidden="true" />
         {note && showWordCount && wordCount > 0 && (
           <div className="editor-wordcount">{wordCount} 字</div>
@@ -1434,6 +1779,7 @@ export default function EditorArea() {
       {/* 编辑器右键菜单：选中文字后的常用操作 */}
       {createPortal(
         <button
+          ref={aiFabRef}
           className={"ai-polish-fab" + (aiBtn && !aiBusy ? " show" : "")}
           style={{ left: aiBtnPos.x, top: aiBtnPos.y }}
           title={aiQuotaTip}

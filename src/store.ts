@@ -4,6 +4,15 @@ import * as backend from "./backend";
 import { nowLocal, uid } from "./utils";
 import { loadLastOpened, markNoteOpened } from "./utils/noteOrder";
 import {
+  DEFAULT_EDITOR_FONT,
+  LETTER_SPACING_DEFAULT,
+  LINE_HEIGHT_DEFAULT,
+  isEditorFontKey,
+  normalizeLetterSpacing,
+  normalizeLineHeight,
+  type EditorFontKey,
+} from "./utils/editorTypography";
+import {
   GRAY_CATEGORY,
   isStaleNote,
   loadCategories,
@@ -153,6 +162,61 @@ const loadEditorFont = (): number => {
   }
 };
 
+/* ---------------- 编辑区全局字体 / 字间距 / 行间距 ---------------- */
+/** 编辑区字体 key（见 utils/editorTypography），默认 system（跟随软件默认字体） */
+const EDITOR_FONT_FAMILY_KEY = "microprompt.editorFontFamily";
+const loadEditorFontFamily = (): EditorFontKey => {
+  try {
+    const v = localStorage.getItem(EDITOR_FONT_FAMILY_KEY);
+    return isEditorFontKey(v) ? v : DEFAULT_EDITOR_FONT;
+  } catch {
+    return DEFAULT_EDITOR_FONT;
+  }
+};
+
+/** 编辑区字间距（px，0–5），默认 0 */
+const EDITOR_LETTER_SPACING_KEY = "microprompt.editorLetterSpacing";
+const loadEditorLetterSpacing = (): number => {
+  try {
+    const v = localStorage.getItem(EDITOR_LETTER_SPACING_KEY);
+    return v === null ? LETTER_SPACING_DEFAULT : normalizeLetterSpacing(Number(v));
+  } catch {
+    return LETTER_SPACING_DEFAULT;
+  }
+};
+
+/** 编辑区行间距（倍数，1.2–2.4），默认 1.6（与旧版 CSS 一致） */
+const EDITOR_LINE_HEIGHT_KEY = "microprompt.editorLineHeight";
+const loadEditorLineHeight = (): number => {
+  try {
+    const v = localStorage.getItem(EDITOR_LINE_HEIGHT_KEY);
+    return v === null ? LINE_HEIGHT_DEFAULT : normalizeLineHeight(Number(v));
+  } catch {
+    return LINE_HEIGHT_DEFAULT;
+  }
+};
+
+/**
+ * 编辑区缩放（百分比 10–500，默认 100），持久化到 localStorage。
+ * 注意：它只缩放编辑区正文（.editor-content），不是软件 UI 缩放（uiScale）。
+ */
+export const EDITOR_ZOOM_MIN = 10;
+export const EDITOR_ZOOM_MAX = 500;
+export const EDITOR_ZOOM_DEFAULT = 100;
+const EDITOR_ZOOM_KEY = "microprompt.editorZoom";
+export const normalizeEditorZoom = (n: number): number => {
+  if (!Number.isFinite(n)) return EDITOR_ZOOM_DEFAULT;
+  return Math.round(Math.min(EDITOR_ZOOM_MAX, Math.max(EDITOR_ZOOM_MIN, n)));
+};
+const loadEditorZoom = (): number => {
+  try {
+    const v = localStorage.getItem(EDITOR_ZOOM_KEY);
+    return v === null ? EDITOR_ZOOM_DEFAULT : normalizeEditorZoom(Number(v));
+  } catch {
+    return EDITOR_ZOOM_DEFAULT;
+  }
+};
+
 /** 是否显示字数统计，持久化到 localStorage（默认显示） */
 const WORDCOUNT_KEY = "microprompt.showWordCount";
 const loadShowWordCount = (): boolean => {
@@ -218,24 +282,14 @@ const loadWelcomeDone = (): boolean => {
   }
 };
 
-/** 右侧笔记侧栏：记住用户上次选择；第一次在宽屏默认展开，窄窗默认收起 */
+/**
+ * 右侧笔记侧栏：**启动时一律收起**（4.9.1 按用户要求）。
+ * 以前是「宽屏默认展开 + 记住上次选择」，结果每次开软件都被侧栏占掉半屏，
+ * 打断「打开就写」的路径；现在启动固定关闭，由用户自己点开或按 Ctrl+Shift+B。
+ * 状态仍然写进 localStorage（只作为记录，不再在启动时回读）。
+ */
 const SIDEBAR_KEY = "microprompt.notesSidebarOpen";
-const isNarrowViewport = (): boolean => {
-  try {
-    return window.matchMedia("(max-width: 860px)").matches;
-  } catch {
-    return false;
-  }
-};
-const loadSidebarOpen = (): boolean => {
-  try {
-    if (isNarrowViewport()) return false;
-    const v = localStorage.getItem(SIDEBAR_KEY);
-    return v === null ? true : v === "1";
-  } catch {
-    return !isNarrowViewport();
-  }
-};
+const loadSidebarOpen = (): boolean => false;
 const saveSidebarOpen = (open: boolean): void => {
   try {
     localStorage.setItem(SIDEBAR_KEY, open ? "1" : "0");
@@ -345,6 +399,14 @@ interface StoreState {
   eyeCareMode: boolean;
   /** 编辑器默认字号（px） */
   editorFontSize: number;
+  /** 编辑区全局字体 key（只作用于正文，不影响软件 UI 字体） */
+  editorFont: EditorFontKey;
+  /** 编辑区字间距（px，0–5） */
+  editorLetterSpacing: number;
+  /** 编辑区行间距（倍数，1.2–2.4） */
+  editorLineHeight: number;
+  /** 编辑区缩放百分比（10–500，默认 100；只缩编辑区内容，不改字号） */
+  editorZoom: number;
   /** 是否显示右下角字数统计 */
   showWordCount: boolean;
   /** 粘贴时是否自动识别代码并询问是否添加为代码块 */
@@ -394,6 +456,12 @@ interface StoreState {
   setAvatar: (v: string | null) => void;
   setEyeCareMode: (v: boolean) => void;
   setEditorFontSize: (n: number) => void;
+  /** 编辑区全局字体（只作用于正文） */
+  setEditorFont: (key: string) => void;
+  setEditorLetterSpacing: (n: number) => void;
+  setEditorLineHeight: (n: number) => void;
+  /** 编辑区缩放百分比（10–500） */
+  setEditorZoom: (n: number) => void;
   setShowWordCount: (v: boolean) => void;
   setAutoDetectCodeBlock: (v: boolean) => void;
   setAutoPolish: (v: boolean) => void;
@@ -545,6 +613,10 @@ export const useStore = create<StoreState>((set, get) => {
     avatar: loadAvatar(),
     eyeCareMode: loadEyeCare(),
     editorFontSize: loadEditorFont(),
+    editorFont: loadEditorFontFamily(),
+    editorLetterSpacing: loadEditorLetterSpacing(),
+    editorLineHeight: loadEditorLineHeight(),
+    editorZoom: loadEditorZoom(),
     showWordCount: loadShowWordCount(),
     autoDetectCodeBlock: loadAutoDetect(),
     autoPolish: loadAutoPolish(),
@@ -822,6 +894,51 @@ export const useStore = create<StoreState>((set, get) => {
         /* ignore */
       }
       set({ editorFontSize: size });
+    },
+
+    setEditorFont: (key: string) => {
+      const font: EditorFontKey = isEditorFontKey(key)
+        ? key
+        : DEFAULT_EDITOR_FONT;
+      try {
+        localStorage.setItem(EDITOR_FONT_FAMILY_KEY, font);
+      } catch {
+        /* ignore */
+      }
+      set({ editorFont: font });
+    },
+
+    setEditorLetterSpacing: (n: number) => {
+      const v = normalizeLetterSpacing(n);
+      if (v === get().editorLetterSpacing) return;
+      try {
+        localStorage.setItem(EDITOR_LETTER_SPACING_KEY, String(v));
+      } catch {
+        /* ignore */
+      }
+      set({ editorLetterSpacing: v });
+    },
+
+    setEditorLineHeight: (n: number) => {
+      const v = normalizeLineHeight(n);
+      if (v === get().editorLineHeight) return;
+      try {
+        localStorage.setItem(EDITOR_LINE_HEIGHT_KEY, String(v));
+      } catch {
+        /* ignore */
+      }
+      set({ editorLineHeight: v });
+    },
+
+    setEditorZoom: (n: number) => {
+      const z = normalizeEditorZoom(n);
+      if (z === get().editorZoom) return;
+      try {
+        localStorage.setItem(EDITOR_ZOOM_KEY, String(z));
+      } catch {
+        /* ignore */
+      }
+      set({ editorZoom: z });
     },
 
     setShowWordCount: (v: boolean) => {

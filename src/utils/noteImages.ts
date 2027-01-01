@@ -45,7 +45,7 @@ export function readFileAsDataUrl(file: File): Promise<string> {
 /* 图片缓存：同一张图可能在多处出现（复制/粘贴、多篇笔记），
    用 Map + pending 去重，避免重复 IPC；上限 20 条，超出后淘汰最早的一张，
    被淘汰的图再次出现会重新读盘（不会报错，只是多一次 IPC）。 */
-const IMAGE_CACHE_MAX = 20;
+const IMAGE_CACHE_MAX = 300;
 const imageCache = new Map<string, string>();
 const imagePending = new Map<string, Promise<string>>();
 
