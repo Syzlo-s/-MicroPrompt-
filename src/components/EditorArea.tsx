@@ -34,7 +34,7 @@ import {
   selectionHtmlWithImages,
   singleSelectedImage,
 } from "../utils/clipboardImages";
-import { pinScroll } from "../utils/scrollPin";
+import { pinScroll, pinScrollAnchor } from "../utils/scrollPin";
 import {
   imageFilesFromTransfer,
   isSupportedImageFile,
@@ -569,6 +569,16 @@ export default function EditorArea() {
     },
     [editor],
   );
+
+  // 4.9.5：侧栏开合会改变编辑区宽度，正文重新换行会让当前阅读位置
+  // 漂移（甚至被自动滚动补偿带上去）。开合动画期间锚定顶部可见块，
+  // 让用户正在看的那一行留在原位；用户主动滚动/按键立即释放。
+  const prevSidebarOpenRef = useRef(notesSidebarOpen);
+  useLayoutEffect(() => {
+    if (prevSidebarOpenRef.current === notesSidebarOpen) return;
+    prevSidebarOpenRef.current = notesSidebarOpen;
+    return pinScrollAnchor(scrollRef.current, 600);
+  }, [notesSidebarOpen]);
 
   // editorProps 里的粘贴/拖拽处理通过 ref 调到最新实现
   useEffect(() => {

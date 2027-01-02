@@ -532,6 +532,11 @@ export default function SettingsDialog({
     aiUnlimited || aiCapToday <= 0
       ? 100
       : Math.max(0, Math.min(100, Math.round((aiLeftToday / aiCapToday) * 100)));
+  const aiUsedToday = aiUnlimited
+    ? aiQuota?.unlimitedUsedToday ?? 0
+    : aiIsMember
+      ? aiQuota?.memberUsedToday ?? 0
+      : aiQuota?.freeUsedToday ?? Math.max(0, aiCapToday - aiLeftToday);
   const aiCardBroken = Boolean(aiQuotaErrorCode && !aiQuota);
   const aiPlanName = aiUnlimited
     ? "免费不限量"
@@ -718,46 +723,41 @@ export default function SettingsDialog({
   /* ---------------- AI 助手 ---------------- */
   const viewAi = (
     <div className="set-stack">
-      {/* AI 会员 / 额度（4.1.2 的卡片原样保留，只是换了外面的版式） */}
-      <div
+      {/* 4.9.5：AI 额度区改为 Codex 式单色用量面板 —— 白底细边框、
+          大数字剩余额度 + 细进度条 + 套餐双卡片 + 黑色主按钮，
+          不再使用品牌色渐变 / 彩色图标。 */}
+      <section
         className={
-          "ai-plan-card" +
+          "codex-usage" +
           (aiIsMember ? " is-member" : "") +
           (aiUnlimited ? " is-unlimited" : "") +
           (aiCardBroken ? " is-warn" : "")
         }
+        aria-label="AI 使用量"
       >
-        <div className="ai-plan-head">
-          <span className="ai-plan-ico" aria-hidden="true">
-            <svg
-              viewBox="0 0 24 24"
-              width="15"
-              height="15"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.7"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M11 3.4l1.8 4.3 4.3 1.8-4.3 1.8L11 15.6 9.2 11.3 4.9 9.5l4.3-1.8L11 3.4z" />
-              <path d="M18 14.4l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1z" />
-            </svg>
-          </span>
-          <div className="ai-plan-headtext">
-            <div className="ai-plan-title">
-              <span className="ai-plan-name">{aiPlanName}</span>
+        <div className="codex-usage-head">
+          <div className="codex-usage-heading">
+            <div className="codex-usage-kicker">AI 使用量</div>
+            <div className="codex-usage-titleline">
+              <span className="codex-usage-title">{aiPlanName}</span>
               <span
-                className={"ai-plan-chip" + (aiUnlimited || aiIsMember ? " on" : "")}
+                className={
+                  "codex-usage-tag" +
+                  (aiUnlimited || aiIsMember ? " is-active" : "")
+                }
               >
                 {aiPlanChip}
               </span>
             </div>
-            <div className="ai-plan-desc">{aiPlanDesc}</div>
+            <div className="codex-usage-desc">{aiPlanDesc}</div>
           </div>
           <button
-            className={"ai-plan-refresh" + (aiQuotaLoading ? " spinning" : "")}
+            className={
+              "codex-usage-refresh" + (aiQuotaLoading ? " is-spinning" : "")
+            }
             onClick={() => void refreshAiQuota()}
             title="刷新额度"
+            aria-label="刷新 AI 额度"
             disabled={aiQuotaLoading}
           >
             <svg
@@ -776,51 +776,104 @@ export default function SettingsDialog({
           </button>
         </div>
 
-        {/* 今日额度：整条即 100%，不显示数字 */}
-        {aiQuota && (
-          <div
-            className={
-              "ai-plan-meter" +
-              (aiUnlimited ? " is-infinite" : aiLeftToday <= 0 ? " is-empty" : "")
-            }
-            role="progressbar"
-            aria-label={aiUnlimited ? "AI 润色不限量" : "今日 AI 剩余额度"}
-            aria-valuemin={aiUnlimited ? undefined : 0}
-            aria-valuemax={aiUnlimited ? undefined : 100}
-            aria-valuenow={aiUnlimited ? undefined : aiLeftPct}
-          >
-            <div className="ai-plan-meter-bar">
+        {aiQuota ? (
+          <div className="codex-usage-panel">
+            <div className="codex-usage-metrics">
+              <div className="codex-usage-metric">
+                <div className="codex-usage-metric-value">
+                  <span className="codex-usage-number">
+                    {aiUnlimited ? "∞" : aiLeftToday}
+                  </span>
+                  <span className="codex-usage-unit">
+                    {aiUnlimited ? "不限量" : `/ ${aiCapToday} 次剩余`}
+                  </span>
+                </div>
+                <div className="codex-usage-metric-label">今日 AI 润色额度</div>
+              </div>
+              <div className="codex-usage-metric is-side">
+                <div className="codex-usage-side-value">
+                  {aiUnlimited
+                    ? `${aiUsedToday} 次`
+                    : `${aiUsedToday} / ${aiCapToday}`}
+                </div>
+                <div className="codex-usage-metric-label">今日已用</div>
+              </div>
+            </div>
+            <div
+              className={
+                "codex-usage-bar" +
+                (aiUnlimited
+                  ? " is-infinite"
+                  : aiLeftToday <= 0
+                    ? " is-empty"
+                    : aiLeftPct <= 20
+                      ? " is-low"
+                      : "")
+              }
+              role="progressbar"
+              aria-label={
+                aiUnlimited ? "AI 润色不限量" : "今日 AI 剩余额度"
+              }
+              aria-valuemin={aiUnlimited ? undefined : 0}
+              aria-valuemax={aiUnlimited ? undefined : 100}
+              aria-valuenow={aiUnlimited ? undefined : aiLeftPct}
+            >
               <span
-                className={
-                  "ai-plan-meter-fill" + (!aiUnlimited && aiLeftPct <= 20 ? " low" : "")
-                }
+                className="codex-usage-bar-fill"
                 style={aiUnlimited ? undefined : { width: aiLeftPct + "%" }}
               />
             </div>
+            <div className="codex-usage-foot">
+              <span>
+                {aiUnlimited
+                  ? "管理员已开通不限量"
+                  : aiLeftToday <= 0
+                    ? "今日额度已用完"
+                    : `剩余 ${aiLeftPct}%`}
+              </span>
+              <span>
+                {aiIsMember
+                  ? "会员每日防滥用上限"
+                  : aiUnlimited
+                    ? "不受每日次数限制"
+                    : "每日 0 点重置"}
+              </span>
+            </div>
+          </div>
+        ) : (
+          <div className="codex-usage-empty">
+            {aiCardBroken ? aiQuotaError : "正在获取额度…"}
           </div>
         )}
 
-        {/* 未开通：直接摆出价位，省掉一次点击 */}
         {aiQuota && !aiUnlimited && !aiIsMember && (
-          <div className="ai-plan-prices">
+          <div className="codex-plans" aria-label="会员套餐">
             {AI_PLANS.map((p) => (
-              <span className="ai-plan-price" key={p.key}>
-                <b>{p.name}</b>
-                <i>¥{p.amount}</i>
-                <em>{p.desc}</em>
-              </span>
+              <div className="codex-plan" key={p.key}>
+                <div className="codex-plan-info">
+                  <div className="codex-plan-name">{p.name}</div>
+                  <div className="codex-plan-desc">{p.desc}</div>
+                </div>
+                <div className="codex-plan-price">
+                  <span className="codex-plan-yen">¥</span>
+                  {p.amount}
+                </div>
+              </div>
             ))}
           </div>
         )}
 
-        <div className="ai-plan-actions">
+        <div className="codex-usage-actions">
           {aiQuotaErrorCode === "auth" ? (
-            <button className="btn btn-primary" onClick={handleRelogin}>
+            <button
+              className="codex-btn codex-btn-primary"
+              onClick={handleRelogin}
+            >
               重新登录
             </button>
           ) : (
             <button
-              className="btn btn-primary"
+              className="codex-btn codex-btn-primary"
               onClick={openMember}
               disabled={!aiQuota}
               title={aiQuota ? "" : "额度信息不可用时无法下单"}
@@ -831,14 +884,14 @@ export default function SettingsDialog({
         </div>
 
         {aiCardBroken && aiQuotaError && (
-          <div className="ai-plan-note">{aiQuotaError}</div>
+          <div className="codex-usage-note">{aiQuotaError}</div>
         )}
         {aiQuota && aiQuotaError && (
-          <div className="ai-plan-note">
+          <div className="codex-usage-note">
             暂时连不上 AI 服务，上面显示的是上次获取到的额度
           </div>
         )}
-      </div>
+      </section>
 
       <Card title="AI 润色" icon={ICONS.ai}>
         <Row

@@ -66,3 +66,87 @@ export function pinScroll(
     stop();
   };
 }
+
+/**
+ * 侧栏开合期间「锚定当前可见的第一块正文」。
+ *
+ * 为什么不只钉 scrollTop：
+ *   侧栏展开时编辑区宽度变窄，长段落会重新换行 —— 同样一屏文字，
+ *   段落总高度变了，只保持 scrollTop 会让画面上方的段落整体漂移。
+ *   这里记住顶部可见块（段落 / 图片 / 分隔线…）在视口里的位置，
+ *   每帧用 scrollTop 把它拉回原位，直到宽度过渡结束。
+ *
+ * 与 pinScroll 相同：用户一滚轮 / 触屏 / 按键 / 点击就立刻放手，
+ * 绝不拦用户自己的滚动。
+ */
+export function pinScrollAnchor(
+  scroller: HTMLElement | null,
+  ms = 560,
+): () => void {
+  if (!scroller) return () => {};
+  const content = scroller.querySelector<HTMLElement>(".ProseMirror");
+  if (!content) return pinScroll(scroller, ms) as unknown as () => void;
+
+  const scrollerTop = scroller.getBoundingClientRect().top;
+  let anchor: HTMLElement | null = null;
+  let partial: HTMLElement | null = null;
+  for (const el of Array.from(content.children)) {
+    const r = (el as HTMLElement).getBoundingClientRect();
+    if (r.bottom <= scrollerTop + 1) continue; // 完全在视口上方
+    // 优先锚定「第一块完整可见的正文」：顶部被裁掉一半的段落会随换行
+    // 改变高度，拿它当锚点反而会把下面所有段落推走。
+    if (r.top >= scrollerTop - 1) {
+      anchor = el as HTMLElement;
+      break;
+    }
+    if (!partial) partial = el as HTMLElement; // 顶部只露出一部分的段落
+  }
+  if (!anchor) anchor = partial;
+  if (!anchor) return pinScroll(scroller, ms) as unknown as () => void;
+
+  const anchorEl = anchor;
+  const keepTop = anchorEl.getBoundingClientRect().top;
+  let deadline = performance.now() + ms;
+  let raf = 0;
+  let stopped = false;
+
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    cancelAnimationFrame(raf);
+    scroller.removeEventListener("wheel", stop);
+    scroller.removeEventListener("touchstart", stop);
+    scroller.removeEventListener("pointerdown", stop);
+    window.removeEventListener("keydown", stop);
+  };
+
+  const correct = () => {
+    if (!anchorEl.isConnected) {
+      stop();
+      return;
+    }
+    const delta = anchorEl.getBoundingClientRect().top - keepTop;
+    if (Math.abs(delta) > 0.5) {
+      const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      scroller.scrollTop = Math.max(
+        0,
+        Math.min(max, scroller.scrollTop + delta),
+      );
+    }
+  };
+
+  const tick = () => {
+    if (stopped) return;
+    correct();
+    if (performance.now() < deadline) raf = requestAnimationFrame(tick);
+    else stop();
+  };
+
+  scroller.addEventListener("wheel", stop, { passive: true });
+  scroller.addEventListener("touchstart", stop, { passive: true });
+  scroller.addEventListener("pointerdown", stop);
+  window.addEventListener("keydown", stop);
+  raf = requestAnimationFrame(tick);
+
+  return stop;
+}

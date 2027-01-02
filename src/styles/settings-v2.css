@@ -739,6 +739,339 @@
   margin-top: 10px;
 }
 
+/* ---------------- AI 额度 · Codex 式单色用量面板（4.9.5） ----------------
+   设计取向：白底 + 发丝边框、黑白灰单色、数字优先、细进度条。
+   不使用品牌色渐变 / 彩色大图标，让「还剩多少」成为唯一视觉重点。 */
+
+.codex-usage {
+  margin-bottom: 14px;
+  padding: 18px 18px 16px;
+  border: 1px solid #e5e7eb;
+  border-radius: 14px;
+  background: #fff;
+  color: #111827;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.codex-usage-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.codex-usage-heading {
+  flex: 1;
+  min-width: 0;
+}
+
+.codex-usage-kicker {
+  color: #6b7280;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.codex-usage-titleline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 3px;
+}
+
+.codex-usage-title {
+  color: #111827;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.codex-usage-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid #e5e7eb;
+  border-radius: 999px;
+  background: #f9fafb;
+  color: #6b7280;
+  font-size: 10px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.codex-usage-tag.is-active {
+  border-color: #111827;
+  background: #111827;
+  color: #fff;
+}
+
+.codex-usage-desc {
+  margin-top: 4px;
+  color: #6b7280;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.codex-usage-refresh {
+  display: grid;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin: -2px -2px 0 0;
+  place-items: center;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #fff;
+  color: #4b5563;
+  cursor: pointer;
+  transition:
+    background-color 0.15s var(--ease-out-cubic),
+    border-color 0.15s var(--ease-out-cubic),
+    color 0.15s var(--ease-out-cubic);
+}
+
+.codex-usage-refresh:hover:not(:disabled) {
+  border-color: #d1d5db;
+  background: #f9fafb;
+  color: #111827;
+}
+
+.codex-usage-refresh:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.codex-usage-refresh.is-spinning svg {
+  animation: 0.9s linear infinite ai-plan-spin;
+}
+
+.codex-usage-panel {
+  margin-top: 16px;
+  padding: 14px 14px 12px;
+  border: 1px solid #eceef2;
+  border-radius: 10px;
+  background: #fafafa;
+}
+
+.codex-usage-metrics {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.codex-usage-metric {
+  min-width: 0;
+}
+
+.codex-usage-metric-value {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.codex-usage-number {
+  color: #111827;
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.codex-usage-unit {
+  color: #6b7280;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.codex-usage-metric-label {
+  margin-top: 6px;
+  color: #9ca3af;
+  font-size: 10.5px;
+}
+
+.codex-usage-metric.is-side {
+  text-align: right;
+}
+
+.codex-usage-side-value {
+  color: #374151;
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.codex-usage-bar {
+  height: 6px;
+  margin-top: 12px;
+  border-radius: 999px;
+  background: #e5e7eb;
+  overflow: hidden;
+}
+
+.codex-usage-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #111827;
+  transition: width 0.35s var(--ease-out-cubic);
+}
+
+.codex-usage-bar.is-low .codex-usage-bar-fill,
+.codex-usage-bar.is-empty .codex-usage-bar-fill {
+  background: #d97706;
+}
+
+.codex-usage-bar.is-infinite .codex-usage-bar-fill {
+  width: 100%;
+}
+
+.codex-usage-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  color: #9ca3af;
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.codex-usage-empty {
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px dashed #e5e7eb;
+  border-radius: 10px;
+  color: #9ca3af;
+  font-size: 11.5px;
+  text-align: center;
+}
+
+.codex-usage.is-warn .codex-usage-empty {
+  border-color: #fde68a;
+  background: #fffbeb;
+  color: #b45309;
+}
+
+.codex-plans {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.codex-plan {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.codex-plan-info {
+  min-width: 0;
+}
+
+.codex-plan-name {
+  color: #111827;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.codex-plan-desc {
+  margin-top: 2px;
+  color: #9ca3af;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.codex-plan-price {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: 1px;
+  color: #111827;
+  font-size: 17px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.codex-plan-yen {
+  color: #6b7280;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.codex-usage-actions {
+  display: flex;
+  margin-top: 12px;
+}
+
+.codex-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  padding: 0 16px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 0.15s var(--ease-out-cubic),
+    transform 0.12s var(--ease-out-cubic);
+}
+
+.codex-btn-primary {
+  flex: 1;
+  border-color: #111827;
+  background: #111827;
+  color: #fff;
+}
+
+.codex-btn-primary:hover:not(:disabled) {
+  background: #000;
+}
+
+.codex-btn-primary:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.codex-btn-primary:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.codex-usage-note {
+  margin-top: 8px;
+  color: #b45309;
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+@media (max-width: 720px) {
+  .codex-usage {
+    padding: 16px 14px 14px;
+  }
+
+  .codex-plans {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .codex-usage-refresh.is-spinning svg,
+  .codex-usage-bar-fill {
+    transition: none;
+    animation: none;
+  }
+}
+
 /* 仅账号模式（点左上角头像进来）：窄面板，没有左侧导航 */
 .sv2-panel.is-narrow {
   width: 430px;
